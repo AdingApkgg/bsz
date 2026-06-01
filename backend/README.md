@@ -1,5 +1,7 @@
 # Busuanzi Backend
 
+**简体中文** · [English](README.en.md) · [日本語](README.ja.md)
+
 Rust 后端，提供：
 
 - 公开统计 API（`POST /api`, `GET /api`, `PUT /api`, `GET /ping`）

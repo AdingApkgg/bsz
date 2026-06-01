@@ -3,6 +3,8 @@
 [![Release](https://img.shields.io/github/v/release/AdingApkgg/bsz?style=flat-square)](https://github.com/AdingApkgg/bsz/releases)
 [![License](https://img.shields.io/github/license/AdingApkgg/bsz?style=flat-square)](LICENSE)
 
+**简体中文** · [English](README.en.md) · [日本語](README.ja.md)
+
 简洁的网站访客统计服务。后端单一二进制零外部依赖，前端拆成介绍页和管理后台两个独立应用，可分开部署。
 
 ![截图](screenshot.avif)
