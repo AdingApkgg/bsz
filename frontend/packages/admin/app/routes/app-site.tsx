@@ -11,9 +11,10 @@ import { useKumoToastManager } from "@cloudflare/kumo/components/toast";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type MetaArgs, type MetaDescriptor, useNavigate, useParams } from "react-router";
 import { PageHeader } from "~/components/app-shell/PageHeader";
+import { DailyTrendChart } from "~/components/charts/DailyTrendChart";
 import { DeleteResource } from "~/components/kumo/delete-resource/delete-resource";
 import { TablePager } from "~/components/ui/TablePager";
-import { api, type PageInfo, type SiteKey } from "~/lib/api";
+import { api, type DailyPoint, type PageInfo, type SiteKey } from "~/lib/api";
 import { PAGES_PAGE_SIZE } from "~/lib/config";
 import { useActiveConnection } from "~/lib/connections";
 import { useT } from "~/lib/i18n";
@@ -39,6 +40,8 @@ const MAX_KEY_PAGES = 40;
 const PAGE_EDIT_FORM = "site-page-edit-form";
 const RENAME_FORM = "site-rename-form";
 const MERGE_FORM = "site-merge-form";
+const RANGE_OPTIONS = [7, 30, 90] as const;
+type DayRange = (typeof RANGE_OPTIONS)[number];
 
 function errorMessage(e: unknown, fallback: string): string {
   return e instanceof Error && e.message ? e.message : fallback;
@@ -101,6 +104,12 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
   const [uvDraft, setUvDraft] = useState<string | null>(null);
   const [savingField, setSavingField] = useState<FieldKind | null>(null);
 
+  const [days, setDays] = useState<DayRange>(30);
+  const [daily, setDaily] = useState<DailyPoint[] | null>(null);
+
+  const [originDraft, setOriginDraft] = useState<string | null>(null);
+  const [originBusy, setOriginBusy] = useState(false);
+
   const [pagesPage, setPagesPage] = useState(1);
   const [deletingPage, setDeletingPage] = useState<string | null>(null);
   const [pageEdit, setPageEdit] = useState<PageEdit>(EDIT_CLOSED);
@@ -121,6 +130,25 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
   // Only one dialog is open at a time, so the three text fields can share a ref.
   const firstFieldRef = useRef<HTMLInputElement>(null);
   const formOpen = pageEdit.open || renameOpen || mergeOpen;
+
+  useEffect(() => {
+    if (!token) {
+      setDaily([]);
+      return;
+    }
+    let cancelled = false;
+    api
+      .get<DailyPoint[]>(`/sites/${encodeURIComponent(siteKey)}/daily?days=${days}`)
+      .then((r) => {
+        if (!cancelled) setDaily(r.data ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setDaily([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [siteKey, token, days, tick]);
 
   useEffect(() => {
     if (!token) {
@@ -166,6 +194,8 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
 
   const pvValue = pvDraft ?? String(site?.site_pv ?? 0);
   const uvValue = uvDraft ?? String(site?.site_uv ?? 0);
+  const storedOrigin = site?.allowed_origin ?? "";
+  const originValue = originDraft ?? storedOrigin;
 
   function setSiteValue(kind: FieldKind, value: number) {
     setLoaded((cur) => {
@@ -347,6 +377,28 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
     }
   }
 
+  async function saveOrigin(nextValue: string) {
+    if (originBusy) return;
+    const trimmed = nextValue.trim();
+    setOriginBusy(true);
+    try {
+      const r = await api.post("/keys/origin", { site_key: siteKey, origin: trimmed });
+      if (!r.success) throw new Error(r.message ?? t("common.save_failed"));
+      setLoaded((cur) =>
+        cur.site ? { ...cur, site: { ...cur.site, allowed_origin: trimmed || null } } : cur,
+      );
+      setOriginDraft(null);
+      toast.add({
+        title: trimmed ? t("site.origin_saved") : t("site.origin_cleared"),
+        variant: "success",
+      });
+    } catch (e) {
+      toast.add({ title: errorMessage(e, t("common.save_failed")), variant: "error" });
+    } finally {
+      setOriginBusy(false);
+    }
+  }
+
   async function deleteSite() {
     if (deleteBusy) return;
     setDeleteBusy(true);
@@ -463,6 +515,38 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
         </LayerCard>
       </div>
 
+      <LayerCard className="px-5 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Text variant="heading" as="h2">
+            {t("site.daily_trend")}
+          </Text>
+          <div className="flex items-center gap-1">
+            {RANGE_OPTIONS.map((n) => (
+              <Button
+                key={n}
+                size="sm"
+                variant={days === n ? "secondary" : "ghost"}
+                onClick={() => setDays(n)}
+              >
+                {t(`trend.days_${n}` as const)}
+              </Button>
+            ))}
+          </div>
+        </div>
+        <div className="mt-4">
+          {daily === null ? (
+            <div className="flex h-[240px] flex-col justify-center gap-3">
+              <SkeletonLine className="h-5 w-full" />
+              <SkeletonLine className="h-5 w-4/5" />
+            </div>
+          ) : daily.length > 0 ? (
+            <DailyTrendChart points={daily} label={t("site.daily_trend")} />
+          ) : (
+            <div className="flex h-[240px] items-center justify-center text-kumo-subtle">—</div>
+          )}
+        </div>
+      </LayerCard>
+
       <LayerCard className="p-0">
         <div className="px-5 py-4">
           <Text variant="heading" as="h2">
@@ -535,6 +619,54 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
         <TablePager page={currentPage} totalPages={totalPages} onPageChange={setPagesPage}>
           {pages.length.toLocaleString()} {t("site.pages")}
         </TablePager>
+      </LayerCard>
+
+      <LayerCard className="flex flex-col gap-3 p-5">
+        <div className="space-y-1">
+          <Text variant="heading" as="h2">
+            {t("site.origin_title")}
+          </Text>
+          <Text variant="secondary" size="xs" as="p">
+            {t("site.origin_hint")}
+          </Text>
+        </div>
+        <form
+          className="flex flex-wrap items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void saveOrigin(originValue);
+          }}
+        >
+          <Input
+            type="url"
+            className="min-w-0 flex-1"
+            placeholder={t("site.origin_placeholder")}
+            aria-label={t("site.origin_title")}
+            value={originValue}
+            disabled={missing || originBusy}
+            onChange={(e) => setOriginDraft(e.target.value)}
+          />
+          <Button
+            type="submit"
+            variant="primary"
+            size="sm"
+            loading={originBusy}
+            disabled={missing || originValue.trim() === storedOrigin}
+          >
+            {t("common.save")}
+          </Button>
+          {storedOrigin && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={originBusy}
+              onClick={() => void saveOrigin("")}
+            >
+              {t("site.origin_clear")}
+            </Button>
+          )}
+        </form>
       </LayerCard>
 
       <hr className="border-kumo-hairline" />

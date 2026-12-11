@@ -68,6 +68,8 @@ export type SiteKey = {
   site_key: string;
   site_pv: number;
   site_uv: number;
+  page_count?: number;
+  allowed_origin?: string | null;
 };
 
 export type PageInfo = {
@@ -84,6 +86,12 @@ export type Stats = {
   total_site_uv: number;
 };
 
+export type DailyPoint = {
+  day: string;
+  pv: number;
+  uv: number;
+};
+
 export type LogEntry = {
   id: number;
   timestamp: string;
@@ -92,15 +100,61 @@ export type LogEntry = {
   ip: string;
 };
 
-/** SSE URL for sync (needs query-string token since EventSource cannot set headers). */
-export function syncEventSourceUrl(params: Record<string, string>): string {
+type TicketResponse = { ticket?: string };
+
+/**
+ * Exchanges the admin Bearer token for a single-use SSE ticket and builds the
+ * EventSource URL. The long-lived token never enters the query string.
+ */
+export async function syncEventSourceUrl(params: Record<string, string>): Promise<string> {
   const c = requireConnection();
-  const search = new URLSearchParams({ ...params, token: c.token });
+  const r = (await api.post<TicketResponse>("/sync/ticket")) as ApiResponse<TicketResponse> & TicketResponse;
+  const ticket = r.ticket ?? r.data?.ticket;
+  if (!r.success || !ticket) {
+    throw new ApiError(r.message ?? "failed to obtain sync ticket", 500);
+  }
+  const search = new URLSearchParams({ ...params, ticket });
   return `${c.baseUrl}/api/admin/sync?${search.toString()}`;
 }
 
-/** Direct download URL for /api/admin/export. */
-export function exportDownloadUrl(): string {
+function stampedFilename(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `busuanzi-${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}.json`;
+}
+
+function filenameFrom(disposition: string | null): string {
+  const match = /filename="?([^";]+)"?/i.exec(disposition ?? "");
+  return match?.[1] ?? stampedFilename(new Date());
+}
+
+/** Downloads a JSON snapshot via Authorization header (never puts token in URL). */
+export async function downloadExport(): Promise<void> {
   const c = requireConnection();
-  return `${c.baseUrl}/api/admin/export?token=${encodeURIComponent(c.token)}`;
+  const res = await fetch(`${c.baseUrl}/api/admin/export`, {
+    headers: { Authorization: `Bearer ${c.token}` },
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as { message?: string } | null;
+    throw new ApiError(body?.message ?? `HTTP ${res.status}`, res.status);
+  }
+  const blob = await res.blob();
+  const filename = filenameFrom(res.headers.get("Content-Disposition"));
+  const href = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = href;
+  a.download = filename;
+  a.rel = "noopener";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(href), 1000);
+}
+
+/** Formats an RFC3339 UTC timestamp in local time; passes non-ISO strings through. */
+export function formatTimestamp(value: string): string {
+  if (!value.includes("T")) return value;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }

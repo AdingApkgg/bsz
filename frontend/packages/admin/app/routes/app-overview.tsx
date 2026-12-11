@@ -7,9 +7,10 @@ import { Text } from "@cloudflare/kumo/components/text";
 import { type DependencyList, type ReactNode, useEffect, useMemo, useState } from "react";
 import type { MetaDescriptor } from "react-router";
 import { PageHeader } from "~/components/app-shell/PageHeader";
+import { DailyTrendChart } from "~/components/charts/DailyTrendChart";
 import { PvShareDonut, type Slice } from "~/components/charts/PvShareDonut";
 import { TopSitesBar } from "~/components/charts/TopSitesBar";
-import { api, type LogEntry, type SiteKey, type Stats } from "~/lib/api";
+import { api, type DailyPoint, formatTimestamp, type LogEntry, type SiteKey, type Stats } from "~/lib/api";
 import { useActiveConnection } from "~/lib/connections";
 import { t, useT } from "~/lib/i18n";
 import { useAutoRefresh } from "~/lib/refresh";
@@ -19,16 +20,26 @@ export function meta(): MetaDescriptor[] {
 }
 
 const TOP_N = 10;
+const RANGE_OPTIONS = [7, 30, 90] as const;
+type DayRange = (typeof RANGE_OPTIONS)[number];
 
 export default function Overview() {
   const t = useT();
   const conn = useActiveConnection();
   const { tick } = useAutoRefresh();
   const hasToken = Boolean(conn?.token);
+  const [days, setDays] = useState<DayRange>(30);
 
   const stats = useRemote(
     () => (hasToken ? api.get<Stats>("/stats").then((r) => r.data ?? null) : Promise.resolve(null)),
     [conn?.id, conn?.baseUrl, hasToken, tick],
+  );
+  const daily = useRemote(
+    () =>
+      hasToken
+        ? api.get<DailyPoint[]>(`/stats/daily?days=${days}`).then((r) => r.data ?? [])
+        : Promise.resolve([]),
+    [conn?.id, conn?.baseUrl, hasToken, days, tick],
   );
   const keys = useRemote(
     () => (hasToken ? api.get<SiteKey[]>("/keys?count=500").then((r) => r.data ?? []) : Promise.resolve([])),
@@ -103,6 +114,33 @@ export default function Overview() {
         <StatTile label={t("overview.total_uv")} value={stats.data?.total_site_uv} loading={stats.loading} />
       </div>
 
+      <LayerCard className="px-5 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Text variant="heading" as="h2">
+            {t("overview.daily_trend")}
+          </Text>
+          <div className="flex items-center gap-1">
+            {RANGE_OPTIONS.map((n) => (
+              <Button
+                key={n}
+                size="sm"
+                variant={days === n ? "secondary" : "ghost"}
+                onClick={() => setDays(n)}
+              >
+                {t(`trend.days_${n}` as const)}
+              </Button>
+            ))}
+          </div>
+        </div>
+        <div className="mt-4">
+          {daily.data && daily.data.length > 0 ? (
+            <DailyTrendChart points={daily.data} label={t("overview.daily_trend")} />
+          ) : (
+            <ChartPlaceholder loading={daily.loading} />
+          )}
+        </div>
+      </LayerCard>
+
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <ChartCard title={t("overview.top_sites")} className="lg:col-span-2">
           {top.length > 0 ? (
@@ -145,7 +183,9 @@ export default function Overview() {
                   >
                     {log.detail}
                   </span>
-                  <span className="text-xs text-kumo-subtle tabular">{log.timestamp}</span>
+                  <span className="text-xs text-kumo-subtle tabular" title={log.timestamp}>
+                    {formatTimestamp(log.timestamp)}
+                  </span>
                 </li>
               ))}
             </ul>

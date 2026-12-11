@@ -3,7 +3,7 @@ import { Text } from "@cloudflare/kumo/components/text";
 import { useKumoToastManager } from "@cloudflare/kumo/components/toast";
 import { DownloadSimpleIcon, UploadSimpleIcon, XIcon } from "@phosphor-icons/react";
 import { type ChangeEvent, useRef, useState } from "react";
-import { adminUrl, api } from "~/lib/api";
+import { api, downloadExport } from "~/lib/api";
 import { useActiveConnection } from "~/lib/connections";
 import { useT } from "~/lib/i18n";
 
@@ -13,22 +13,11 @@ export function ExportSection() {
   const conn = useActiveConnection();
   const [busy, setBusy] = useState(false);
 
-  // Fetches with the Authorization header instead of navigating to a `?token=` URL,
-  // so the token stays out of the address bar and a failed export surfaces as a toast
-  // rather than a page of JSON. Cross-origin the browser hides Content-Disposition,
-  // so the name is rebuilt locally.
   async function download() {
     if (!conn?.token || busy) return;
     setBusy(true);
     try {
-      const res = await fetch(adminUrl("/export"), {
-        headers: { Authorization: `Bearer ${conn.token}` },
-      });
-      if (!res.ok) {
-        const body = (await res.json().catch(() => null)) as { message?: string } | null;
-        throw new Error(body?.message ?? `HTTP ${res.status}`);
-      }
-      saveBlob(await res.blob(), filenameFrom(res.headers.get("Content-Disposition")));
+      await downloadExport();
     } catch (err: unknown) {
       toast.add({ title: err instanceof Error ? err.message : t("common.error"), variant: "error" });
     } finally {
@@ -95,7 +84,7 @@ export function ImportSection() {
       <div className="text-sm font-medium text-kumo-default">{t("settings.import_db")}</div>
       <p className="mt-0.5 text-xs text-kumo-warning">{t("settings.import_warn")}</p>
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <FilePicker accept=".db" file={file} onSelect={setFile} size="sm" />
+        <FilePicker accept=".json,.db" file={file} onSelect={setFile} size="sm" />
         <Button variant="primary" size="sm" loading={busy} disabled={!file} onClick={() => void runImport()}>
           {t("settings.import_btn")}
         </Button>
@@ -155,27 +144,4 @@ export function FilePicker({ accept, file, onSelect, size = "base" }: FilePicker
       )}
     </div>
   );
-}
-
-/** Same shape as the backend's own name, for when CORS hides the header. */
-function stampedFilename(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `busuanzi-${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}.db`;
-}
-
-function filenameFrom(disposition: string | null): string {
-  const match = /filename="?([^";]+)"?/i.exec(disposition ?? "");
-  return match?.[1] ?? stampedFilename(new Date());
-}
-
-function saveBlob(blob: Blob, filename: string) {
-  const href = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = href;
-  a.download = filename;
-  a.rel = "noopener";
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(href), 1000);
 }

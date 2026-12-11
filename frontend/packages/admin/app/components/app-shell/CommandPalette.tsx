@@ -1,8 +1,9 @@
 import { CommandPalette } from "@cloudflare/kumo/components/command-palette";
+import { useKumoToastManager } from "@cloudflare/kumo/components/toast";
 import { CheckIcon, DownloadSimpleIcon, GlobeHemisphereWestIcon } from "@phosphor-icons/react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import { api, exportDownloadUrl, type SiteKey } from "~/lib/api";
+import { api, downloadExport, type SiteKey } from "~/lib/api";
 import { setActive, useActiveConnection, useConnections } from "~/lib/connections";
 import { type DictKey, LOCALE_LIST, localeFullLabel, setLocale, useLocale, useT } from "~/lib/i18n";
 
@@ -56,6 +57,7 @@ export function CommandPaletteDialog({ open, onOpenChange }: Props) {
   const t = useT();
   const locale = useLocale();
   const navigate = useNavigate();
+  const toast = useKumoToastManager();
   const { list, active } = useConnections();
   const activeConn = useActiveConnection();
   const [search, setSearch] = useState("");
@@ -139,7 +141,14 @@ export function CommandPaletteDialog({ open, onOpenChange }: Props) {
             id: "export",
             label: t("cmd.export"),
             icon: <DownloadSimpleIcon />,
-            run: () => window.location.assign(exportDownloadUrl()),
+            run: () => {
+              void downloadExport().catch((err: unknown) => {
+                toast.add({
+                  title: err instanceof Error ? err.message : t("common.error"),
+                  variant: "error",
+                });
+              });
+            },
           },
         ],
       });
@@ -160,7 +169,7 @@ export function CommandPaletteDialog({ open, onOpenChange }: Props) {
       });
     }
     return out;
-  }, [t, locale, navigate, list, active, activeConn, sites]);
+  }, [t, locale, navigate, toast, list, active, activeConn, sites]);
 
   const filtered = useMemo(() => filterGroups(groups, search), [groups, search]);
 

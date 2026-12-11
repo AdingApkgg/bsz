@@ -11,7 +11,7 @@ import { useEffect, useState } from "react";
 import { Link, type MetaDescriptor } from "react-router";
 import { PageHeader } from "~/components/app-shell/PageHeader";
 import { TablePager } from "~/components/ui/TablePager";
-import { api, type LogEntry } from "~/lib/api";
+import { api, formatTimestamp, type LogEntry } from "~/lib/api";
 import { LOGS_PAGE_SIZE } from "~/lib/config";
 import { type Connection, useActiveConnection } from "~/lib/connections";
 import { type DictKey, t, useT } from "~/lib/i18n";
@@ -32,6 +32,8 @@ const KNOWN_ACTIONS = new Set([
   "export",
   "batch_delete_sites",
   "batch_delete_pages",
+  "set_origin",
+  "sync_upload",
 ]);
 
 function actionLabel(action: string): string {
@@ -181,8 +183,11 @@ function LogsView({ conn }: { conn: Connection | null }) {
               {!loading &&
                 rows.map((log) => (
                   <Table.Row key={log.id}>
-                    <Table.Cell className="whitespace-nowrap font-mono text-xs text-kumo-subtle tabular">
-                      {log.timestamp}
+                    <Table.Cell
+                      className="whitespace-nowrap font-mono text-xs text-kumo-subtle tabular"
+                      title={log.timestamp}
+                    >
+                      {formatTimestamp(log.timestamp)}
                     </Table.Cell>
                     <Table.Cell className="whitespace-nowrap">
                       <Badge variant={actionVariant(log.action)}>{actionLabel(log.action)}</Badge>
