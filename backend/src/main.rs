@@ -74,8 +74,27 @@ async fn main() {
         }
     });
 
+    // systemd 在 stop/restart 时发的是 SIGTERM，只监听 ctrl_c（SIGINT）会丢掉最后一个保存周期内的计数。
     let shutdown = async {
+        #[cfg(unix)]
+        {
+            use tokio::signal::unix::{signal, SignalKind};
+            match signal(SignalKind::terminate()) {
+                Ok(mut terminate) => {
+                    tokio::select! {
+                        _ = tokio::signal::ctrl_c() => {}
+                        _ = terminate.recv() => {}
+                    }
+                }
+                Err(e) => {
+                    tracing::error!("Failed to install SIGTERM handler: {}", e);
+                    tokio::signal::ctrl_c().await.ok();
+                }
+            }
+        }
+        #[cfg(not(unix))]
         tokio::signal::ctrl_c().await.ok();
+
         tracing::info!("Shutting down, saving data...");
         if let Err(e) = state::save().await {
             tracing::error!("Failed to save on shutdown: {}", e);
