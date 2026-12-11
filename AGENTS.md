@@ -15,7 +15,10 @@
 - 默认端口有固定含义，别改：后端 `12700`、landing `12702`、admin `12705`。并发跑第二套实例时顺延（`12701` / `12703` / `12706`）。
 - 本地起后端：`cd backend && PORT=12700 ADMIN_TOKEN=dev-token cargo run`。空 token 时 `/api/admin/*` 整个不挂载（404）。
 - 前端本地开发：`bun run dev:landing`、`bun run dev:admin`（在 `frontend/` 下），产物都是 `dist/`。
+- admin 部署在子路径时用 `BASE_PATH=/dash bun run build:admin`，它会同时设置 Vite `base` 和路由 `basename`。
 - Node ≥ 22.12。
+- 开发服务器如果报 `jsxDEV is not a function`，是 shell 里的 `NODE_ENV=production` 造成的，开发时去掉或设成 `development`。
+- 同一个包同时起两个 dev server 会抢 `node_modules/.vite`（表现为 504 Outdated Optimize Dep），并发调试时给 Vite 传不同的 `cacheDir`。
 
 ## 提交前要跑的检查
 
@@ -24,8 +27,10 @@
 ```bash
 cd frontend && bun install --frozen-lockfile && bun run check   # format:check + lint + typecheck
 bun run build:admin && bun run build:landing                    # 入口仍在 frontend/
-cd ../backend && cargo fmt --check && cargo clippy --D warnings && cargo build --locked
+cd ../backend && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo build --locked
 ```
+
+- CI 用的是**最新 stable** 的 Rust，本机 stable 可能落后，新 lint 会让本地通过、CI 失败（2026-12 的 `clippy::question_mark` 就是这样）。本地落后时先 `rustup toolchain install <CI 版本> --component clippy`，再用 `cargo +<版本> clippy --all-targets -- -D warnings` 复核一遍。
 
 - 格式化和 lint 只用 Biome（`bun run format` 自动修）。不要引入别的 formatter。
 - 只改了几个文件时可以只跑 `bunx biome check <文件…>` 和对应包的 `bun run typecheck`。
