@@ -37,16 +37,41 @@ fn parse_size(s: &str) -> Option<usize> {
     if let Ok(n) = s.parse::<usize>() {
         return Some(n);
     }
-    let (num, multiplier) = if let Some(n) = s.strip_suffix("GB") {
-        (n.trim(), 1024 * 1024 * 1024)
-    } else if let Some(n) = s.strip_suffix("MB") {
-        (n.trim(), 1024 * 1024)
-    } else if let Some(n) = s.strip_suffix("KB") {
-        (n.trim(), 1024)
-    } else if let Some(n) = s.strip_suffix('B') {
-        (n.trim(), 1)
-    } else {
-        return None;
-    };
-    num.parse::<usize>().ok().map(|n| n * multiplier)
+    // Longest suffixes first so that "MB" is never misread as "B".
+    const UNITS: [(&str, usize); 4] = [
+        ("GB", 1024 * 1024 * 1024),
+        ("MB", 1024 * 1024),
+        ("KB", 1024),
+        ("B", 1),
+    ];
+    UNITS.iter().find_map(|(suffix, multiplier)| {
+        s.strip_suffix(suffix)?
+            .trim()
+            .parse::<usize>()
+            .ok()
+            .map(|n| n * multiplier)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_size;
+
+    #[test]
+    fn parses_plain_bytes_and_units() {
+        assert_eq!(parse_size("10485760"), Some(10_485_760));
+        assert_eq!(parse_size(" 100mb "), Some(100 * 1024 * 1024));
+        assert_eq!(parse_size("1GB"), Some(1024 * 1024 * 1024));
+        assert_eq!(parse_size("512KB"), Some(512 * 1024));
+        assert_eq!(parse_size("2B"), Some(2));
+    }
+
+    #[test]
+    fn rejects_garbage() {
+        assert_eq!(parse_size(""), None);
+        assert_eq!(parse_size("abc"), None);
+        assert_eq!(parse_size("-5"), None);
+        assert_eq!(parse_size("MB"), None);
+        assert_eq!(parse_size("1.5MB"), None);
+    }
 }
