@@ -1,0 +1,46 @@
+{
+	admin off
+}
+
+# Default listens on :8080 (plain HTTP behind Cloudflare Tunnel / reverse proxy).
+# To let Caddy manage HTTPS directly, set CADDY_SITE=bsz.example.com and expose 80/443.
+{$CADDY_SITE::8080} {
+	header {
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Frame-Options "SAMEORIGIN"
+		-Server
+	}
+
+	@api path /api /api/* /ping
+	handle @api {
+		request_body {
+			max_size 100MB
+		}
+		reverse_proxy {$BACKEND_UPSTREAM:busuanzi:12700} {
+			flush_interval -1
+		}
+	}
+
+	handle /dash {
+		redir * /dash/ 308
+	}
+
+	handle /dash/* {
+		root * /srv/www
+		encode zstd gzip
+		@dash_immutable path /dash/assets/*
+		header @dash_immutable Cache-Control "public, max-age=31536000, immutable"
+		try_files {path} /dash/index.html
+		file_server
+	}
+
+	handle {
+		root * /srv/www
+		encode zstd gzip
+		@landing_immutable path /assets/*
+		header @landing_immutable Cache-Control "public, max-age=31536000, immutable"
+		try_files {path} {path}/index.html /index.html
+		file_server
+	}
+}

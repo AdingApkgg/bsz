@@ -1,10 +1,11 @@
-# Busuanzi systemd service
-# 安装: sudo cp bsz.service /etc/systemd/system/
-# 启用: sudo systemctl enable --now bsz
+# Busuanzi systemd service (bare-metal deployment)
+# Install: sudo cp bsz.service /etc/systemd/system/
+# Enable:  sudo systemctl enable --now bsz
 
 [Unit]
 Description=Busuanzi Visitor Statistics
-After=network.target
+After=network-online.target postgresql.service redis-server.service
+Wants=network-online.target
 
 [Service]
 Type=simple
@@ -15,17 +16,18 @@ ExecStart=/opt/bsz/busuanzi-rs
 Restart=on-failure
 RestartSec=5
 
-# 环境变量 (或使用 .env 文件)
-Environment=PORT=12700
-# 留空则 /api/admin/* 完全不挂载（公开统计 API 仍可用）。
+# Environment variables (or put them in /opt/bsz/.env)
+Environment=BIND=127.0.0.1:12700
+Environment=DATABASE_URL=postgres://bsz:change-me@127.0.0.1:5432/bsz
+Environment=REDIS_URL=redis://127.0.0.1:6379
+# Leave empty to skip mounting /api/admin/* (public counting API still works).
 Environment=ADMIN_TOKEN=
-Environment=SAVE_INTERVAL=30
+Environment=STATS_TZ=+08:00
 
-# 安全加固
+# Hardening
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/opt/bsz
 PrivateTmp=true
 
 [Install]

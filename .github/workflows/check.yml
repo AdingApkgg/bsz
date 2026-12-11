@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -15,6 +18,29 @@ jobs:
     defaults:
       run:
         working-directory: backend
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: bsz
+          POSTGRES_PASSWORD: bsz
+          POSTGRES_DB: bsz_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U bsz -d bsz_test"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=10
+      redis:
+        image: redis:8-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=10
     steps:
       - uses: actions/checkout@v5
 
@@ -34,6 +60,12 @@ jobs:
 
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
+
+      - name: Test (unit + integration)
+        env:
+          TEST_DATABASE_URL: postgres://bsz:bsz@127.0.0.1:5432/bsz_test
+          TEST_REDIS_URL: redis://127.0.0.1:6379
+        run: cargo test --locked
 
       - name: Build (debug)
         run: cargo build --locked
@@ -68,3 +100,17 @@ jobs:
 
       - name: Build landing
         run: bun run build:landing
+
+  deploy:
+    name: Deploy config
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Validate docker-compose.yml
+        env:
+          POSTGRES_PASSWORD: ci-dummy-password
+        run: docker compose -f deploy/docker-compose.yml config --quiet
+
+      - name: Validate Caddyfile
+        run: docker run --rm -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.11-alpine caddy validate --config /etc/caddy/Caddyfile
