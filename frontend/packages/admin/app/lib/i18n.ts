@@ -188,6 +188,19 @@ export const dict = {
     "common.import_failed": "导入失败",
     "common.upload_failed": "上传失败",
 
+    // delete confirmation, inline copy & pagination
+    "del.title": "删除 {{name}}",
+    "del.body": "确定永久删除 {{name}} 及其全部页面数据？此操作不可撤销。",
+    "del.type_to_confirm": "输入 {{name}} 以确认：",
+    "del.copy": "复制 {{name}} 到剪贴板",
+    "del.input_label": "输入 {{name}} 以确认删除",
+    "copy.action": "复制到剪贴板",
+    "copy.copied": "已复制",
+    "pager.nav": "分页",
+    "pager.first": "第一页",
+    "pager.last": "最后一页",
+    "pager.page": "页码",
+
     // log action labels
     "log.action.delete_site": "删除站点",
     "log.action.delete_page": "删除页面",
@@ -380,6 +393,19 @@ export const dict = {
     "common.import_failed": "Import failed",
     "common.upload_failed": "Upload failed",
 
+    // delete confirmation, inline copy & pagination
+    "del.title": "Delete {{name}}",
+    "del.body": "Permanently delete {{name}} and all of its pages? This cannot be undone.",
+    "del.type_to_confirm": "Type {{name}} to confirm:",
+    "del.copy": "Copy {{name}} to clipboard",
+    "del.input_label": "Type {{name}} to confirm deletion",
+    "copy.action": "Copy to clipboard",
+    "copy.copied": "Copied",
+    "pager.nav": "Pagination",
+    "pager.first": "First page",
+    "pager.last": "Last page",
+    "pager.page": "Page number",
+
     "log.action.delete_site": "Delete site",
     "log.action.delete_page": "Delete page",
     "log.action.edit_site": "Edit site",
@@ -569,6 +595,19 @@ export const dict = {
     "common.merge_failed": "マージに失敗しました",
     "common.import_failed": "インポートに失敗しました",
     "common.upload_failed": "アップロードに失敗しました",
+
+    // delete confirmation, inline copy & pagination
+    "del.title": "{{name}} を削除",
+    "del.body": "{{name}} とそのすべてのページデータを完全に削除しますか？この操作は取り消せません。",
+    "del.type_to_confirm": "{{name}} を入力して確認：",
+    "del.copy": "{{name}} をクリップボードにコピー",
+    "del.input_label": "{{name}} を入力して削除を確認",
+    "copy.action": "クリップボードにコピー",
+    "copy.copied": "コピーしました",
+    "pager.nav": "ページ送り",
+    "pager.first": "最初のページ",
+    "pager.last": "最後のページ",
+    "pager.page": "ページ番号",
 
     "log.action.delete_site": "サイトを削除",
     "log.action.delete_page": "ページを削除",

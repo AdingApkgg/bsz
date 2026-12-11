@@ -1,4 +1,5 @@
 import { Badge } from "@cloudflare/kumo/components/badge";
+import { Banner } from "@cloudflare/kumo/components/banner";
 import { cn } from "@cloudflare/kumo/utils";
 import { type Locale, t } from "~/i18n";
 import {
@@ -63,18 +64,23 @@ export function ApiSection({ locale, delay }: FeaturesProps) {
           </li>
         ))}
       </ul>
-      <div className="rounded-md border-l-2 border-kumo-info bg-kumo-info-tint px-3 py-2 text-sm text-kumo-subtle">
-        <div>
-          <span className="font-medium text-kumo-strong">{t("api_header_hint", locale)}</span>
-          {"："}
-          {t("api_header_text", locale)}
-        </div>
-        <div>
-          <span className="font-medium text-kumo-strong">{t("api_cookie_hint", locale)}</span>
-          {"："}
-          {t("api_cookie_text", locale)}
-        </div>
-      </div>
+      <Banner
+        size="sm"
+        description={
+          <>
+            <span className="block">
+              <span className="font-medium">{t("api_header_hint", locale)}</span>
+              {"："}
+              {t("api_header_text", locale)}
+            </span>
+            <span className="block">
+              <span className="font-medium">{t("api_cookie_hint", locale)}</span>
+              {"："}
+              {t("api_cookie_text", locale)}
+            </span>
+          </>
+        }
+      />
     </DocCard>
   );
 }

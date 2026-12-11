@@ -1,15 +1,18 @@
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
+import { Empty } from "@cloudflare/kumo/components/empty";
 import { Input } from "@cloudflare/kumo/components/input";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { LayerDialog } from "@cloudflare/kumo/components/layer-dialog";
 import { SkeletonLine } from "@cloudflare/kumo/components/loader";
 import { Table } from "@cloudflare/kumo/components/table";
+import { Text } from "@cloudflare/kumo/components/text";
 import { useKumoToastManager } from "@cloudflare/kumo/components/toast";
-import { CaretLeftIcon } from "@phosphor-icons/react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, type MetaArgs, type MetaDescriptor, useNavigate, useParams } from "react-router";
-import { TablePager } from "~/components/sites/TablePager";
+import { type MetaArgs, type MetaDescriptor, useNavigate, useParams } from "react-router";
+import { PageHeader } from "~/components/app-shell/PageHeader";
+import { DeleteResource } from "~/components/kumo/delete-resource/delete-resource";
+import { TablePager } from "~/components/ui/TablePager";
 import { api, type PageInfo, type SiteKey } from "~/lib/api";
 import { PAGES_PAGE_SIZE } from "~/lib/config";
 import { useActiveConnection } from "~/lib/connections";
@@ -87,7 +90,8 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
   const t = useT();
   const navigate = useNavigate();
   const toast = useKumoToastManager();
-  const token = useActiveConnection()?.token;
+  const conn = useActiveConnection();
+  const token = conn?.token;
   const { tick } = useAutoRefresh();
 
   const [loaded, setLoaded] = useState<Loaded>(LOADING);
@@ -112,6 +116,7 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
   const [mergeTarget, setMergeTarget] = useState("");
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   // Only one dialog is open at a time, so the three text fields can share a ref.
   const firstFieldRef = useRef<HTMLInputElement>(null);
@@ -208,7 +213,6 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
       if (!r.success) throw new Error(r.message ?? t("common.save_failed"));
       setSiteValue(kind, value);
       clearDrafts();
-      toast.add({ title: t("common.success"), variant: "success" });
       const label = kind === "site_pv" ? "PV" : "UV";
       offerUndo(`${label}: ${old.toLocaleString()} → ${value.toLocaleString()}`, async () => {
         try {
@@ -254,7 +258,6 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
         const r = await api.post("/pages/update", { page_key: target.page_key, pv: value });
         if (!r.success) throw new Error(r.message ?? t("common.save_failed"));
         setPagePv(target.page_key, value);
-        toast.add({ title: t("common.success"), variant: "success" });
         offerUndo(`${target.path}: ${old.toLocaleString()} → ${value.toLocaleString()}`, async () => {
           try {
             const u = await api.post("/pages/update", { page_key: target.page_key, pv: old });
@@ -284,7 +287,6 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
       const r = await api.delete(`/keys?${query}`);
       if (!r.success) throw new Error(r.message ?? t("common.delete_failed"));
       setLoaded((cur) => ({ ...cur, pages: cur.pages.filter((p) => p.page_key !== page.page_key) }));
-      toast.add({ title: t("common.success"), variant: "success" });
       offerUndo(`${page.path}: ${old.toLocaleString()} → 0`, async () => {
         try {
           const u = await api.post("/pages/update", { page_key: page.page_key, pv: old });
@@ -348,29 +350,33 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
   async function deleteSite() {
     if (deleteBusy) return;
     setDeleteBusy(true);
+    setDeleteError(null);
     try {
       const r = await api.delete(`/keys?site_key=${encodeURIComponent(siteKey)}`);
       if (!r.success) throw new Error(r.message ?? t("common.delete_failed"));
       toast.add({ title: t("common.success"), variant: "success" });
+      setDeleteOpen(false);
       navigate("/app/sites", { replace: true });
     } catch (e) {
-      setDeleteOpen(false);
-      toast.add({ title: errorMessage(e, t("common.delete_failed")), variant: "error" });
+      setDeleteError(errorMessage(e, t("common.delete_failed")));
     } finally {
       setDeleteBusy(false);
     }
   }
 
   return (
-    <div className="page flex flex-col gap-4">
-      <div className="flex items-center gap-2 text-sm text-kumo-subtle">
-        <Link to="/app/sites" className="inline-flex items-center gap-1 hover:text-kumo-default">
-          <CaretLeftIcon className="size-4" />
-          {t("site.back")}
-        </Link>
-        <span aria-hidden="true">/</span>
-        <span className="truncate font-mono text-kumo-strong">{siteKey}</span>
-      </div>
+    <div className="page flex flex-col gap-6">
+      <PageHeader
+        title={siteKey}
+        crumbs={[{ label: t("sites.title"), to: "/app/sites" }, { label: siteKey }]}
+        description={
+          conn && (
+            <>
+              {conn.name} · <Text as="code">{conn.baseUrl}</Text>
+            </>
+          )
+        }
+      />
 
       {loaded.error && (
         <Banner
@@ -406,7 +412,9 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
             />
           ) : (
             <div className="flex flex-col gap-2">
-              <span className="text-sm text-kumo-subtle">{t("site.edit_pv")}</span>
+              <Text variant="secondary" size="sm" as="span">
+                {t("site.edit_pv")}
+              </Text>
               <SkeletonLine className="h-9 w-24" />
             </div>
           )}
@@ -430,14 +438,18 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
             />
           ) : (
             <div className="flex flex-col gap-2">
-              <span className="text-sm text-kumo-subtle">{t("site.edit_uv")}</span>
+              <Text variant="secondary" size="sm" as="span">
+                {t("site.edit_uv")}
+              </Text>
               <SkeletonLine className="h-9 w-24" />
             </div>
           )}
         </LayerCard>
 
         <LayerCard className="flex flex-col justify-end gap-1 px-5 py-4">
-          <span className="text-sm text-kumo-subtle">{t("site.pages")}</span>
+          <Text variant="secondary" size="sm" as="span">
+            {t("site.pages")}
+          </Text>
           {loaded.done ? (
             <>
               <div className="text-2xl font-semibold text-kumo-strong tabular">
@@ -453,7 +465,9 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
 
       <LayerCard className="p-0">
         <div className="px-5 py-4">
-          <h2 className="text-base font-semibold text-kumo-strong">{t("site.pages")}</h2>
+          <Text variant="heading" as="h2">
+            {t("site.pages")}
+          </Text>
         </div>
         <div className="overflow-x-auto">
           <Table>
@@ -483,8 +497,8 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
                 </Table.Row>
               ) : paged.length === 0 ? (
                 <Table.Row>
-                  <Table.Cell colSpan={3} className="py-12 text-center text-kumo-subtle">
-                    {t("sites.empty")}
+                  <Table.Cell colSpan={3}>
+                    <Empty size="sm" title={t("sites.empty")} />
                   </Table.Cell>
                 </Table.Row>
               ) : (
@@ -525,10 +539,14 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
 
       <hr className="border-kumo-hairline" />
 
-      <LayerCard className="ring-kumo-danger/40 p-5">
-        <h2 className="text-base font-semibold text-kumo-danger">{t("site.danger")}</h2>
-        <p className="mt-2 text-xs text-kumo-subtle">{t("site.danger_hint")}</p>
-        <div className="mt-4 flex flex-wrap gap-2">
+      <LayerCard className="flex flex-col gap-3 p-5 ring-kumo-danger/40">
+        <div className="space-y-1.5">
+          <h2 className="text-base font-semibold text-kumo-danger">{t("site.danger")}</h2>
+          <Text variant="secondary" size="xs" as="p">
+            {t("site.danger_hint")}
+          </Text>
+        </div>
+        <div className="flex flex-wrap gap-2">
           <Button
             variant="outline"
             size="sm"
@@ -551,7 +569,15 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
           >
             {t("site.merge")}
           </Button>
-          <Button variant="destructive" size="sm" disabled={missing} onClick={() => setDeleteOpen(true)}>
+          <Button
+            variant="destructive"
+            size="sm"
+            disabled={missing}
+            onClick={() => {
+              setDeleteError(null);
+              setDeleteOpen(true);
+            }}
+          >
             {t("site.delete")}
           </Button>
         </div>
@@ -677,26 +703,19 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
         </LayerDialog.Content>
       </LayerDialog.Root>
 
-      <LayerDialog.Alert
+      <DeleteResource
         open={deleteOpen}
         onOpenChange={(open) => {
-          if (!deleteBusy) setDeleteOpen(open);
+          if (deleteBusy) return;
+          setDeleteOpen(open);
+          if (!open) setDeleteError(null);
         }}
-        dismissDisabled={deleteBusy}
-      >
-        <LayerDialog.Content size="sm">
-          <LayerDialog.Title>{t("site.delete")}</LayerDialog.Title>
-          <LayerDialog.Description>{t("site.danger_hint")}</LayerDialog.Description>
-          <LayerDialog.Body>
-            <p className="break-all font-mono text-sm text-kumo-default">{siteKey}</p>
-          </LayerDialog.Body>
-          <LayerDialog.Actions>
-            <LayerDialog.Action variant="destructive" loading={deleteBusy} onClick={() => void deleteSite()}>
-              {t("common.delete")}
-            </LayerDialog.Action>
-          </LayerDialog.Actions>
-        </LayerDialog.Content>
-      </LayerDialog.Alert>
+        resourceName={siteKey}
+        onDelete={deleteSite}
+        isDeleting={deleteBusy}
+        deleteButtonText={t("site.delete")}
+        errorMessage={deleteError}
+      />
     </div>
   );
 }

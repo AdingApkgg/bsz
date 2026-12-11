@@ -3,7 +3,6 @@ import { Navigate, Outlet, useLocation } from "react-router";
 import { AppSidebar } from "~/components/app-shell/AppSidebar";
 import { CommandPaletteDialog, useCommandHotkey } from "~/components/app-shell/CommandPalette";
 import { TopBar } from "~/components/app-shell/TopBar";
-import { UndoToast } from "~/components/app-shell/UndoToast";
 import { useActiveConnection } from "~/lib/connections";
 
 // Console frame: sidebar + toolbar + scrolling page. Every /app/* page
@@ -28,7 +27,6 @@ export default function AppLayout() {
         </main>
       </div>
       <CommandPaletteDialog open={cmdOpen} onOpenChange={setCmdOpen} />
-      <UndoToast />
     </Sidebar.Provider>
   );
 }

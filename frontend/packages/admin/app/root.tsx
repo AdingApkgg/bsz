@@ -18,6 +18,7 @@ import { FAVICON } from "~/lib/brand";
 import { HTML_LANG, useLocale, useT } from "~/lib/i18n";
 import { useRefreshDriver } from "~/lib/refresh";
 import { useSystemTheme } from "~/lib/theme";
+import { toastManager } from "~/lib/undo";
 import type { Route } from "./+types/root";
 import "./app.css";
 
@@ -71,7 +72,7 @@ export default function App() {
   return (
     <KumoLocaleProvider translations={kumoTranslations}>
       <LinkProvider component={RouterLink}>
-        <Toasty>
+        <Toasty toastManager={toastManager}>
           <Outlet />
         </Toasty>
       </LinkProvider>

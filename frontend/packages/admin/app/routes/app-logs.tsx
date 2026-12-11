@@ -1,12 +1,16 @@
 import { Badge } from "@cloudflare/kumo/components/badge";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
+import { Empty } from "@cloudflare/kumo/components/empty";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { SkeletonLine } from "@cloudflare/kumo/components/loader";
 import { Table } from "@cloudflare/kumo/components/table";
+import { Text } from "@cloudflare/kumo/components/text";
 import { ArrowsClockwiseIcon } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import { Link, type MetaDescriptor } from "react-router";
+import { PageHeader } from "~/components/app-shell/PageHeader";
+import { TablePager } from "~/components/ui/TablePager";
 import { api, type LogEntry } from "~/lib/api";
 import { LOGS_PAGE_SIZE } from "~/lib/config";
 import { type Connection, useActiveConnection } from "~/lib/connections";
@@ -100,19 +104,22 @@ function LogsView({ conn }: { conn: Connection | null }) {
 
   return (
     <div className="page flex flex-col gap-6">
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h1 className="text-xl font-semibold text-kumo-strong">{t("logs.title")}</h1>
-          {conn && (
-            <p className="mt-1 text-sm text-kumo-subtle">
-              {conn.name} · <code className="font-mono">{conn.baseUrl}</code>
-            </p>
-          )}
-        </div>
-        <Button variant="outline" size="sm" icon={<ArrowsClockwiseIcon />} onClick={refreshNow}>
-          {t("common.refresh")}
-        </Button>
-      </div>
+      <PageHeader
+        title={t("logs.title")}
+        crumbs={[{ label: t("logs.title") }]}
+        description={
+          conn && (
+            <>
+              {conn.name} · <Text as="code">{conn.baseUrl}</Text>
+            </>
+          )
+        }
+        actions={
+          <Button variant="outline" size="sm" icon={<ArrowsClockwiseIcon />} onClick={refreshNow}>
+            {t("common.refresh")}
+          </Button>
+        }
+      />
 
       {!hasToken && (
         <Banner
@@ -166,7 +173,7 @@ function LogsView({ conn }: { conn: Connection | null }) {
               {!loading && rows.length === 0 && (
                 <Table.Row>
                   <Table.Cell colSpan={COLUMNS}>
-                    <div className="py-10 text-center text-sm text-kumo-subtle">{t("logs.empty")}</div>
+                    <Empty size="sm" title={t("logs.empty")} />
                   </Table.Cell>
                 </Table.Row>
               )}
@@ -195,20 +202,9 @@ function LogsView({ conn }: { conn: Connection | null }) {
           </Table>
         </div>
 
-        <div className="flex items-center justify-between border-t border-kumo-line px-4 py-2 text-xs text-kumo-subtle">
-          <span className="tabular">{total}</span>
-          <div className="flex items-center gap-2">
-            <Button variant="ghost" size="sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>
-              {t("common.prev")}
-            </Button>
-            <span className="tabular">
-              {page} / {totalPages}
-            </span>
-            <Button variant="ghost" size="sm" disabled={page >= totalPages} onClick={() => setPage(page + 1)}>
-              {t("common.next")}
-            </Button>
-          </div>
-        </div>
+        <TablePager page={page} totalPages={totalPages} onPageChange={setPage}>
+          {total}
+        </TablePager>
       </LayerCard>
     </div>
   );

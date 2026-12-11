@@ -1,10 +1,14 @@
 import { Badge } from "@cloudflare/kumo/components/badge";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
+import { Empty } from "@cloudflare/kumo/components/empty";
+import { InlineCopyText } from "@cloudflare/kumo/components/inline-copy-text";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
+import { Text } from "@cloudflare/kumo/components/text";
 import { KeyIcon, PlusIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 import type { MetaDescriptor } from "react-router";
+import { PageHeader } from "~/components/app-shell/PageHeader";
 import { ConnectionDialog } from "~/components/settings/ConnectionDialog";
 import { ExportSection, ImportSection } from "~/components/settings/DataTools";
 import { SitemapSync } from "~/components/settings/SitemapSync";
@@ -21,14 +25,17 @@ export default function Settings() {
 
   return (
     <div className="page flex flex-col gap-6">
-      <div>
-        <h1 className="text-xl font-semibold text-kumo-strong">{t("settings.title")}</h1>
-        {conn && (
-          <p className="mt-1 text-sm text-kumo-subtle">
-            {conn.name} · <code className="font-mono">{conn.baseUrl}</code>
-          </p>
-        )}
-      </div>
+      <PageHeader
+        title={t("settings.title")}
+        crumbs={[{ label: t("settings.title") }]}
+        description={
+          conn && (
+            <>
+              {conn.name} · <Text as="code">{conn.baseUrl}</Text>
+            </>
+          )
+        }
+      />
 
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
@@ -58,9 +65,13 @@ function ConnectionsCard() {
   return (
     <LayerCard className="flex flex-col gap-4 p-5">
       <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h2 className="text-base font-semibold text-kumo-strong">{t("settings.connections")}</h2>
-          <p className="mt-0.5 text-sm text-kumo-subtle">{t("settings.connections_hint")}</p>
+        <div className="min-w-0 space-y-0.5">
+          <Text variant="heading" as="h2">
+            {t("settings.connections")}
+          </Text>
+          <Text variant="secondary" size="sm" as="p">
+            {t("settings.connections_hint")}
+          </Text>
         </div>
         <Button variant="primary" size="sm" icon={<PlusIcon />} onClick={() => openDialog(null)}>
           {t("settings.add")}
@@ -68,7 +79,7 @@ function ConnectionsCard() {
       </div>
 
       {list.length === 0 ? (
-        <p className="py-6 text-center text-sm text-kumo-subtle">{t("settings.no_connections")}</p>
+        <Empty size="sm" title={t("settings.no_connections")} />
       ) : (
         <ul className="flex flex-col gap-3">
           {list.map((c) => {
@@ -80,13 +91,21 @@ function ConnectionsCard() {
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
-                    <span className="truncate text-sm font-medium text-kumo-default">{c.name}</span>
+                    <Text variant="body" size="sm" bold truncate as="span">
+                      {c.name}
+                    </Text>
                     {isActive && <Badge>{t("conn.active")}</Badge>}
                     {c.token && <KeyIcon className="size-3 text-kumo-subtle" aria-label={t("conn.token")} />}
                   </div>
-                  <p className="truncate font-mono text-xs text-kumo-subtle" title={c.baseUrl}>
-                    {c.baseUrl}
-                  </p>
+                  <div className="truncate" title={c.baseUrl}>
+                    <InlineCopyText
+                      variant="mono-secondary"
+                      value={c.baseUrl}
+                      labels={{ copyAction: t("copy.action"), copied: t("copy.copied") }}
+                    >
+                      {c.baseUrl}
+                    </InlineCopyText>
+                  </div>
                 </div>
                 <div className="flex shrink-0 gap-2">
                   {!isActive && (
@@ -115,7 +134,9 @@ function DataCard() {
 
   return (
     <LayerCard className="flex flex-col gap-4 p-5">
-      <h2 className="text-base font-semibold text-kumo-strong">{t("settings.data")}</h2>
+      <Text variant="heading" as="h2">
+        {t("settings.data")}
+      </Text>
       {conn?.token ? (
         <div className="flex flex-col gap-6">
           <ExportSection />
@@ -137,8 +158,12 @@ function AppearanceCard() {
 
   return (
     <LayerCard className="flex flex-col gap-4 p-5">
-      <h2 className="text-base font-semibold text-kumo-strong">{t("settings.appearance")}</h2>
-      <p className="text-xs text-kumo-subtle">{t("top.language")}</p>
+      <Text variant="heading" as="h2">
+        {t("settings.appearance")}
+      </Text>
+      <Text variant="secondary" size="xs" as="p">
+        {t("top.language")}
+      </Text>
       <div className="flex flex-wrap gap-2">
         {LOCALE_LIST.map((l) => (
           <Button
