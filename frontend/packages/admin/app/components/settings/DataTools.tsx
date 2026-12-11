@@ -1,4 +1,5 @@
 import { Button } from "@cloudflare/kumo/components/button";
+import { Text } from "@cloudflare/kumo/components/text";
 import { useKumoToastManager } from "@cloudflare/kumo/components/toast";
 import { DownloadSimpleIcon, UploadSimpleIcon, XIcon } from "@phosphor-icons/react";
 import { type ChangeEvent, useRef, useState } from "react";
@@ -37,9 +38,11 @@ export function ExportSection() {
 
   return (
     <div className="flex items-center justify-between gap-4">
-      <div className="min-w-0">
+      <div className="min-w-0 space-y-0.5">
         <div className="text-sm font-medium text-kumo-default">{t("settings.export_db")}</div>
-        <p className="mt-0.5 text-xs text-kumo-subtle">{t("settings.export_hint")}</p>
+        <Text variant="secondary" size="xs" as="p">
+          {t("settings.export_hint")}
+        </Text>
       </div>
       <Button
         variant="outline"

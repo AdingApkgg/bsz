@@ -1,15 +1,19 @@
 import { Button } from "@cloudflare/kumo/components/button";
-import { Input } from "@cloudflare/kumo/components/input";
+import { Empty } from "@cloudflare/kumo/components/empty";
+import { InputGroup } from "@cloudflare/kumo/components/input-group";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { LayerDialog } from "@cloudflare/kumo/components/layer-dialog";
 import { SkeletonLine } from "@cloudflare/kumo/components/loader";
 import { Select } from "@cloudflare/kumo/components/select";
 import { Table } from "@cloudflare/kumo/components/table";
+import { Text } from "@cloudflare/kumo/components/text";
 import { useKumoToastManager } from "@cloudflare/kumo/components/toast";
-import { ArrowRightIcon } from "@phosphor-icons/react";
+import { Toolbar } from "@cloudflare/kumo/components/toolbar";
+import { ArrowRightIcon, ArrowsClockwiseIcon, MagnifyingGlassIcon } from "@phosphor-icons/react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, type MetaDescriptor, useNavigate } from "react-router";
-import { TablePager } from "~/components/sites/TablePager";
+import { PageHeader } from "~/components/app-shell/PageHeader";
+import { TablePager } from "~/components/ui/TablePager";
 import { api, type SiteKey } from "~/lib/api";
 import { SITE_PAGE_SIZE } from "~/lib/config";
 import { useActiveConnection } from "~/lib/connections";
@@ -68,7 +72,8 @@ export default function SitesPage() {
   const t = useT();
   const navigate = useNavigate();
   const toast = useKumoToastManager();
-  const token = useActiveConnection()?.token;
+  const conn = useActiveConnection();
+  const token = conn?.token;
   const { tick } = useAutoRefresh();
 
   const [search, setSearch] = useState("");
@@ -164,34 +169,54 @@ export default function SitesPage() {
   }
 
   return (
-    <div className="page flex flex-col gap-4">
-      <h1 className="text-xl font-semibold text-kumo-strong">{t("sites.title")}</h1>
+    <div className="page flex flex-col gap-6">
+      <PageHeader
+        title={t("sites.title")}
+        crumbs={[{ label: t("sites.title") }]}
+        description={
+          conn && (
+            <>
+              {conn.name} · <Text as="code">{conn.baseUrl}</Text>
+            </>
+          )
+        }
+      />
 
       <div className="flex flex-wrap items-center gap-2">
-        <Input
-          aria-label={t("common.search")}
-          placeholder={t("sites.search_placeholder")}
-          value={search}
-          onChange={(e) => {
-            setSearch(e.target.value);
-            setPage(1);
-          }}
-          className="min-w-[220px] max-w-md flex-1"
-        />
-        <Select
-          aria-label={t("sites.sort")}
-          className="w-32"
-          value={sort}
-          onValueChange={(value) => {
-            if (!value) return;
-            setSort(value);
-            setPage(1);
-          }}
-          items={SORT_ITEMS}
-        />
-        <Button variant="outline" size="sm" loading={refreshing && loaded.done} onClick={refreshNow}>
-          {t("common.refresh")}
-        </Button>
+        {/* Search, sort and refresh as one Kumo Toolbar card. */}
+        <Toolbar className="w-full max-w-2xl flex-1">
+          <Toolbar.InputGroup aria-label={t("common.search")} className="min-w-0 flex-1">
+            <InputGroup.Addon>
+              <MagnifyingGlassIcon />
+            </InputGroup.Addon>
+            <InputGroup.Input
+              placeholder={t("sites.search_placeholder")}
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
+            />
+          </Toolbar.InputGroup>
+          <Select
+            aria-label={t("sites.sort")}
+            value={sort}
+            onValueChange={(value) => {
+              if (!value) return;
+              setSort(value);
+              setPage(1);
+            }}
+            items={SORT_ITEMS}
+            render={<Toolbar.Button />}
+          />
+          <Toolbar.Button
+            icon={<ArrowsClockwiseIcon />}
+            aria-label={t("common.refresh")}
+            title={t("common.refresh")}
+            loading={refreshing && loaded.done}
+            onClick={refreshNow}
+          />
+        </Toolbar>
         {selectedKeys.length > 0 && (
           <div className="ml-auto flex items-center gap-2">
             <span className="text-xs text-kumo-subtle tabular">
@@ -247,8 +272,8 @@ export default function SitesPage() {
                 </Table.Row>
               ) : paged.length === 0 ? (
                 <Table.Row>
-                  <Table.Cell colSpan={5} className="py-12 text-center text-kumo-subtle">
-                    {t("sites.empty")}
+                  <Table.Cell colSpan={5}>
+                    <Empty size="sm" title={t("sites.empty")} />
                   </Table.Cell>
                 </Table.Row>
               ) : (

@@ -1,5 +1,7 @@
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
+import { Meter } from "@cloudflare/kumo/components/meter";
+import { Text } from "@cloudflare/kumo/components/text";
 import { useKumoToastManager } from "@cloudflare/kumo/components/toast";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, syncEventSourceUrl } from "~/lib/api";
@@ -157,14 +159,14 @@ export function SitemapSync() {
     });
   }
 
-  const percent =
-    progress.total > 0 ? Math.min(100, Math.round((progress.current / progress.total) * 100)) : 0;
   const showProgress = running || progress.total > 0;
 
   return (
     <div className="flex flex-col gap-2">
       <div className="text-sm font-medium text-kumo-default">{t("settings.sitemap_sync")}</div>
-      <p className="text-xs text-kumo-subtle">{t("settings.sync_hint")}</p>
+      <Text variant="secondary" size="xs" as="p">
+        {t("settings.sync_hint")}
+      </Text>
 
       <div className="mt-1 flex flex-wrap items-center gap-2">
         <Input
@@ -193,20 +195,13 @@ export function SitemapSync() {
 
       {showProgress && (
         <div className="mt-2 flex flex-col gap-2">
-          <div
-            role="progressbar"
-            aria-label={t("settings.sitemap_sync")}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={percent}
-            className="h-1 overflow-hidden rounded-full bg-kumo-fill"
-          >
-            <div className="h-full bg-kumo-brand transition-all" style={{ width: `${percent}%` }} />
-          </div>
+          <Meter
+            label={t("settings.sitemap_sync")}
+            value={progress.current}
+            max={Math.max(1, progress.total)}
+            customValue={`${progress.current}/${progress.total}`}
+          />
           <div className="flex gap-4 text-xs text-kumo-subtle">
-            <span className="tabular">
-              {progress.current}/{progress.total}
-            </span>
             <span className="tabular">
               ok <span className="font-medium text-kumo-success">{progress.imported}</span>
             </span>

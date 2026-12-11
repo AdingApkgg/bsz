@@ -2,6 +2,8 @@ import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button, LinkButton } from "@cloudflare/kumo/components/button";
 import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
 import { Input } from "@cloudflare/kumo/components/input";
+import { LayerCard } from "@cloudflare/kumo/components/layer-card";
+import { Text } from "@cloudflare/kumo/components/text";
 import { useKumoToastManager } from "@cloudflare/kumo/components/toast";
 import { CheckCircleIcon, XCircleIcon } from "@phosphor-icons/react";
 import { motion } from "motion/react";
@@ -110,7 +112,11 @@ export default function Welcome() {
             <LogoMark className="size-6" />
           </motion.div>
           <h1 className="text-3xl font-semibold text-kumo-strong">{t("welcome.title")}</h1>
-          <p className="mt-1 text-base text-kumo-subtle">{t("welcome.subtitle")}</p>
+          <div className="mt-1">
+            <Text variant="secondary" as="p">
+              {t("welcome.subtitle")}
+            </Text>
+          </div>
         </motion.div>
 
         <motion.div
@@ -118,64 +124,75 @@ export default function Welcome() {
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.4, delay: 0.1 }}
         >
-          <form onSubmit={save} className="rounded-lg bg-kumo-base px-5 py-4 ring ring-kumo-line">
-            <h2 className="text-base font-semibold text-kumo-strong">{t("welcome.no_conn_title")}</h2>
-            <p className="mt-0.5 text-sm text-kumo-subtle">{t("welcome.no_conn_body")}</p>
+          <LayerCard>
+            <form onSubmit={save} className="px-5 py-4">
+              <Text variant="heading" size="lg" as="h2">
+                {t("welcome.no_conn_title")}
+              </Text>
+              <div className="mt-1">
+                <Text variant="secondary" size="sm" as="p">
+                  {t("welcome.no_conn_body")}
+                </Text>
+              </div>
 
-            <div className="mt-4 flex flex-col gap-3">
-              <Input
-                label={t("conn.name")}
-                placeholder="Production"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-              <Input
-                label={t("conn.base_url")}
-                placeholder="https://bsz.example.com"
-                type="url"
-                value={baseUrl}
-                onChange={(e) => setBaseUrl(e.target.value)}
-              />
-              <Input
-                label={`${t("conn.token")} ${t("conn.token_optional")}`}
-                type="password"
-                placeholder="ADMIN_TOKEN"
-                autoComplete="off"
-                value={token}
-                onChange={(e) => setToken(e.target.value)}
-              />
-            </div>
-
-            {test && (
-              <motion.div
-                initial={{ opacity: 0, y: -4 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.2 }}
-                className="mt-3"
-              >
-                <Banner
-                  variant={test.ok ? "default" : "error"}
-                  size="sm"
-                  icon={test.ok ? <CheckCircleIcon /> : <XCircleIcon />}
-                  description={test.message}
+              <div className="mt-4 flex flex-col gap-3">
+                <Input
+                  label={t("conn.name")}
+                  placeholder="Production"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
                 />
-              </motion.div>
-            )}
+                <Input
+                  label={t("conn.base_url")}
+                  placeholder="https://bsz.example.com"
+                  type="url"
+                  value={baseUrl}
+                  onChange={(e) => setBaseUrl(e.target.value)}
+                />
+                <Input
+                  label={t("conn.token")}
+                  required={false}
+                  type="password"
+                  placeholder="ADMIN_TOKEN"
+                  autoComplete="off"
+                  value={token}
+                  onChange={(e) => setToken(e.target.value)}
+                />
+              </div>
 
-            <div className="mt-4 flex justify-end gap-2 pt-2">
-              <Button variant="outline" type="button" disabled={busy} onClick={() => void runTest()}>
-                {busy ? t("common.loading") : t("conn.test")}
-              </Button>
-              <Button variant="primary" type="submit" disabled={busy || !baseUrl.trim()}>
-                {t("common.save")}
-              </Button>
-            </div>
-          </form>
+              {test && (
+                <motion.div
+                  initial={{ opacity: 0, y: -4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.2 }}
+                  className="mt-3"
+                >
+                  <Banner
+                    variant={test.ok ? "default" : "error"}
+                    size="sm"
+                    icon={test.ok ? <CheckCircleIcon /> : <XCircleIcon />}
+                    description={test.message}
+                  />
+                </motion.div>
+              )}
+
+              <div className="mt-4 flex justify-end gap-2 pt-2">
+                <Button variant="outline" type="button" disabled={busy} onClick={() => void runTest()}>
+                  {busy ? t("common.loading") : t("conn.test")}
+                </Button>
+                <Button variant="primary" type="submit" disabled={busy || !baseUrl.trim()}>
+                  {t("common.save")}
+                </Button>
+              </div>
+            </form>
+          </LayerCard>
         </motion.div>
 
-        <div className="mt-8 text-center text-sm text-kumo-subtle">
-          <p>{t("welcome.deploy_hint")}</p>
-          <p className="mt-1 flex items-center justify-center gap-1.5">
+        <div className="mt-8 text-center">
+          <Text variant="secondary" size="sm" as="p">
+            {t("welcome.deploy_hint")}
+          </Text>
+          <div className="mt-1 flex items-center justify-center gap-1.5 text-sm text-kumo-subtle">
             <a
               href="https://github.com/AdingApkgg/bsz"
               target="_blank"
@@ -193,7 +210,7 @@ export default function Welcome() {
             >
               {t("welcome.backend_docs")}
             </a>
-          </p>
+          </div>
         </div>
       </div>
     </main>

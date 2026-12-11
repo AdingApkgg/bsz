@@ -114,7 +114,7 @@ server {
 
 - [React Router](https://reactrouter.com/) 8（SPA 模式：`ssr: false`，路由表整体打进首屏）
 - [Vite](https://vitejs.dev/) 8 + [Tailwind CSS](https://tailwindcss.com/) 4
-- [Kumo UI](https://kumo-ui.com/)（`@cloudflare/kumo`）：组件、主题、命令面板、Toast；暗色靠 `<html data-mode="dark">`，跟随系统
-- [chart.js](https://www.chartjs.org/) 图表
+- [Kumo UI](https://kumo-ui.com/)（`@cloudflare/kumo`）：组件、主题、面包屑、工具栏、命令面板、Toast（撤销操作走 Toast action）；暗色靠 `<html data-mode="dark">`，跟随系统
+- [Recharts](https://recharts.org/) 图表，配色和图例取自 Kumo 的 `ChartPalette` / `ChartLegend`
 - [Motion](https://motion.dev/) 过渡动效 + [Phosphor Icons](https://phosphoricons.com/)
 - [Biome](https://biomejs.dev/) lint + format

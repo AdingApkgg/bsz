@@ -1,6 +1,7 @@
 import { Button } from "@cloudflare/kumo/components/button";
 import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
 import { useSidebar } from "@cloudflare/kumo/components/sidebar";
+import { Toolbar } from "@cloudflare/kumo/components/toolbar";
 import { cn } from "@cloudflare/kumo/utils";
 import {
   ArrowsClockwiseIcon,
@@ -38,18 +39,19 @@ export function TopBar({ onOpenCommand }: Props) {
         />
       )}
       <ConnectionMenu />
-      <Button
-        variant="secondary"
-        size="sm"
-        icon={<MagnifyingGlassIcon />}
-        className="min-w-0 max-w-md flex-1 justify-start font-normal text-kumo-subtle"
-        onClick={onOpenCommand}
-      >
-        <span className="flex-1 truncate text-left">{t("top.search")}</span>
-        <kbd className="rounded border border-kumo-hairline bg-kumo-base px-1.5 py-0.5 font-mono text-xs text-kumo-subtle">
-          {MOD_KEY_LABEL}K
-        </kbd>
-      </Button>
+      {/* Command palette trigger, composed as a single-item Kumo Toolbar so it reads as a search field. */}
+      <Toolbar className="min-w-0 max-w-md flex-1">
+        <Toolbar.Button
+          icon={<MagnifyingGlassIcon />}
+          className="w-full justify-start font-normal text-kumo-subtle"
+          onClick={onOpenCommand}
+        >
+          <span className="flex-1 truncate text-left">{t("top.search")}</span>
+          <kbd className="rounded border border-kumo-hairline bg-kumo-base px-1.5 py-0.5 font-mono text-xs text-kumo-subtle">
+            {MOD_KEY_LABEL}K
+          </kbd>
+        </Toolbar.Button>
+      </Toolbar>
       <RefreshMenu />
       <LanguageMenu />
     </header>

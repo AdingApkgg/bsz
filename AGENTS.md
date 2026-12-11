@@ -18,7 +18,7 @@
 - admin 部署在子路径时用 `BASE_PATH=/dash bun run build:admin`，它会同时设置 Vite `base` 和路由 `basename`。
 - Node ≥ 22.12。
 - 开发服务器如果报 `jsxDEV is not a function`，是 shell 里的 `NODE_ENV=production` 造成的，开发时去掉或设成 `development`。
-- 同一个包同时起两个 dev server 会抢 `node_modules/.vite`（表现为 504 Outdated Optimize Dep），并发调试时给 Vite 传不同的 `cacheDir`。
+- 同一个包同时起两个 dev server 会抢 `node_modules/.vite`（表现为 504 Outdated Optimize Dep），并发调试时给第二个 dev server 设 `BSZ_VITE_CACHE_DIR=<独立目录>`（两个包的 `vite.config.ts` 都读这个变量）。
 
 ## 提交前要跑的检查
 

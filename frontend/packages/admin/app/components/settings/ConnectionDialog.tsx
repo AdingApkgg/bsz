@@ -2,6 +2,7 @@ import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
 import { LayerDialog } from "@cloudflare/kumo/components/layer-dialog";
+import { Text } from "@cloudflare/kumo/components/text";
 import { useKumoToastManager } from "@cloudflare/kumo/components/toast";
 import { CheckCircleIcon, TrashIcon, XCircleIcon } from "@phosphor-icons/react";
 import { type FormEvent, useState } from "react";
@@ -149,9 +150,9 @@ function ConnectionEditor({ connection, onDone }: { connection: Connection | nul
               <LayerDialog.Separator className="border-kumo-line" />
               {confirmDelete ? (
                 <div className="flex flex-col gap-2">
-                  <p className="text-sm text-kumo-danger">
+                  <Text variant="error" size="sm" as="p">
                     {t("conn.delete_confirm", { name: connection.name })}
-                  </p>
+                  </Text>
                   <div className="flex justify-end gap-2">
                     <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmDelete(false)}>
                       {t("common.cancel")}
@@ -163,7 +164,9 @@ function ConnectionEditor({ connection, onDone }: { connection: Connection | nul
                 </div>
               ) : (
                 <div className="flex items-center justify-between gap-3">
-                  <p className="text-sm text-kumo-subtle">{t("conn.delete_hint")}</p>
+                  <Text variant="secondary" size="sm" as="p">
+                    {t("conn.delete_hint")}
+                  </Text>
                   <Button
                     type="button"
                     variant="secondary-destructive"

@@ -27,9 +27,7 @@ build/
 !**/.env.example
 
 # Data files
-data.db
-data.db-shm
-data.db-wal
+data.db*
 data.json
 data.bin
 
