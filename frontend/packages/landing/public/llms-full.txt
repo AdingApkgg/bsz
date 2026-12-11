@@ -3,7 +3,7 @@
 > A minimal, drop-in visitor counter compatible with the original
 > busuanzi.ibruce.info script. Single Rust binary, SQLite-backed,
 > optional pluggable web dashboard. Decoupled architecture: ship just
-> the backend, or pair it with the bundled Solid admin SPA.
+> the backend, or pair it with the bundled React admin SPA.
 
 Landing site: __SITE_URL__/
 Source code: https://github.com/AdingApkgg/bsz
@@ -74,7 +74,7 @@ the original busuanzi service, so existing client snippets keep working.
 - In-memory cache (DashMap) for hot paths, periodic flush to SQLite.
 - Drop-in compatibility with the original busuanzi `busuanziId` cookie.
 - Pluggable dashboard: ship just the backend, or pair with the bundled
-  Solid admin SPA. The admin SPA is decoupled and deployable to any
+  React admin SPA. The admin SPA is decoupled and deployable to any
   static host (GitHub Pages, Cloudflare Pages, Netlify).
 
 ---
@@ -240,7 +240,7 @@ fetch("<your-backend>/api", {
 - SQLite (durable storage, single file)
 - DashMap (in-process cache for hot reads)
 - Tokio (async runtime)
-- Optional admin SPA: Solid + Vite + Kobalte UI, gated behind
+- Optional admin SPA: React Router + Kumo UI, gated behind
   `ADMIN_TOKEN`. When the env var is unset, no admin routes mount on
   the backend and the SPA acts as a frontend-only template.
 

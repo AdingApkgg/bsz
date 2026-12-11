@@ -116,6 +116,6 @@ specific (non-wildcard) `Access-Control-Allow-Origin`.
 - Rust + Axum (HTTP server)
 - SQLite (durable storage)
 - DashMap (in-process cache)
-- Optional decoupled admin SPA (Solid + Vite), guarded by
+- Optional decoupled admin SPA (React Router + Kumo UI), guarded by
   `ADMIN_TOKEN` — when the env var is unset, no admin routes mount
   on the backend.

@@ -1,0 +1,52 @@
+/* Kumo's Tailwind build: it ships its own theme tokens as utilities, so its
+   source has to be scanned before Tailwind's own import. The path is relative
+   to this file (through the workspace symlink). */
+@source "../node_modules/@cloudflare/kumo/dist/**/*.{js,mjs}";
+@import "@cloudflare/kumo/styles/tailwind";
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-kumo-canvas text-kumo-default antialiased;
+  }
+
+  /* Tabular numerals everywhere counters are shown. */
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@layer components {
+  /* Content width used by every route: comfortable reading column, wider on
+     large screens for tables. */
+  .page {
+    @apply mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-8;
+  }
+
+  /* Route transition: short fade so client navigation is not a hard cut. */
+  .route-enter {
+    animation: route-in 180ms ease-out both;
+  }
+}
+
+@keyframes route-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .route-enter {
+    animation: none;
+  }
+}

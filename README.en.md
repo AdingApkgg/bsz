@@ -16,8 +16,7 @@ A minimal website visitor counter. The backend is a single binary with zero exte
 ├── backend/                    Rust backend — stats API + optional Admin API
 └── frontend/                   bun workspaces
     └── packages/
-        ├── shared/             shared UI components + theme + tailwind preset
-        ├── landing/            apex domain (landing page, fully static)
+        ├── landing/            apex domain (landing page, prerendered static site)
         └── admin/              dash domain (admin dashboard SPA, optional)
 ```
 

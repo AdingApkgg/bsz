@@ -16,8 +16,7 @@
 ├── backend/                    Rust バックエンド — 統計 API + オプションの Admin API
 └── frontend/                   bun workspaces
     └── packages/
-        ├── shared/             共通 UI コンポーネント + theme + tailwind preset
-        ├── landing/            apex ドメイン（紹介ページ、完全に静的）
+        ├── landing/            apex ドメイン（紹介ページ、プリレンダリング済み静的サイト）
         └── admin/              dash ドメイン（管理ダッシュボード SPA、オプション）
 ```
 
