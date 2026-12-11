@@ -85,18 +85,18 @@ jobs:
 Build command：`cd frontend && bun install && bun run build:landing`
 Output directory：`frontend/packages/landing/dist`
 
-### nginx (自托管)
+### Caddy (自托管)
 
-```nginx
-server {
-  server_name bsz.example.com;
-  root /var/www/landing;
-  index index.html;
-  location / {
-    try_files $uri $uri/ /index.html;
-  }
+```caddyfile
+bsz.example.com {
+  root * /var/www/landing
+  encode zstd gzip
+  try_files {path} {path}/ /index.html
+  file_server
 }
 ```
+
+完整一体化配置见 [`deploy/Caddyfile`](../../../deploy/Caddyfile)。
 
 ## 技术栈
 

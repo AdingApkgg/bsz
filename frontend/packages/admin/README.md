@@ -7,9 +7,9 @@ Busuanzi 管理后台 SPA — 设计上挂在 dash 子域（如 `dash.bsz.exampl
 ## 路由
 
 - `/welcome` — 首次添加后端连接
-- `/app/overview` — 总览（统计卡 + Top 站点柱状图 + PV 分布环形图 + 最近活动）
+- `/app/overview` — 总览（统计卡 + 每日 PV/UV 趋势图 + Top 站点柱状图 + PV 分布环形图 + 最近活动）
 - `/app/sites` — 站点列表（搜索 / 排序 / 分页 / 批量删除）
-- `/app/sites/:siteKey` — 站点详情（内联编辑 PV/UV + 页面表 + 危险区）
+- `/app/sites/:siteKey` — 站点详情（内联编辑 PV/UV + 每日趋势图 + 允许来源限制 + 页面表 + 危险区）
 - `/app/logs` — 活动日志
 - `/app/settings` — 连接管理 + 外观 + 数据工具（import / export / sitemap 同步）
 
@@ -87,26 +87,24 @@ Output directory：`frontend/packages/admin/dist`
 
 CF Pages → 项目 → Custom domains 加 `dash.bsz.example.com`。
 
-### nginx (自托管)
+### Caddy (自托管)
 
-```nginx
-server {
-  server_name dash.bsz.example.com;
-  root /var/www/admin;
-  index index.html;
-  location / {
-    # SPA fallback — 所有未命中文件的请求都返回 index.html
-    try_files $uri $uri/ /index.html;
-  }
+```caddyfile
+dash.bsz.example.com {
+  root * /var/www/admin
+  encode zstd gzip
+  try_files {path} /index.html
+  file_server
 }
 ```
 
-挂在子路径（`https://bsz.example.com/dash/`）时用 `BASE_PATH=/dash bun run build`，nginx 里 `location /dash/ { try_files $uri $uri/ /dash/index.html; }`。完整示例见 [`backend/example/nginx-all-in-one.conf`](../../backend/example/nginx-all-in-one.conf)。
+挂在子路径（`https://bsz.example.com/dash/`）时用 `BASE_PATH=/dash bun run build`，完整一体化配置见 [`deploy/Caddyfile`](../../../deploy/Caddyfile) 与 [`backend/example/Caddyfile`](../../../backend/example/Caddyfile)。
 
 ## 与后端的契约
 
-- `Authorization: Bearer <token>` header 做鉴权
-- SSE 端点（sitemap 同步）回退到 `?token=<token>` query（`EventSource` 无法设 header）
+- `Authorization: Bearer <token>`（或 `X-Admin-Token`）header 做鉴权；不再使用 URL query 传 token
+- SSE 端点（sitemap 同步）先调 `POST /api/admin/sync/ticket` 换取 60 秒一次性 ticket，再以 `?ticket=<ticket>` 建立 `EventSource`
+- 导出接口返回 JSON 快照（`busuanzi-YYYYMMDD-HHMMSS.json`），导入同时兼容 JSON 快照和旧版 SQLite `data.db`
 
 详见 [app/lib/api.ts](app/lib/api.ts)。
 

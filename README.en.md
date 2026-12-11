@@ -5,7 +5,7 @@
 
 [简体中文](README.md) · **English** · [日本語](README.ja.md)
 
-A minimal website visitor counter. The backend is a single binary with zero external dependencies; the frontend is split into a landing page and an admin dashboard — two independent apps you can deploy separately.
+A minimal self-hosted website visitor counter, drop-in compatible with the original busuanzi script. The Rust + Axum backend uses Redis for real-time counters and HyperLogLog UV deduplication, and PostgreSQL for durable storage and daily aggregates. The frontend is split into an independent landing page and admin dashboard, shipped with a ready-to-run Docker Compose + Caddy stack.
 
 ![screenshot](screenshot.avif)
 
@@ -13,29 +13,65 @@ A minimal website visitor counter. The backend is a single binary with zero exte
 
 ```
 .
-├── backend/                    Rust backend — stats API + optional Admin API
+├── backend/                    Rust backend — stats API + optional Admin API + SQLite migration CLI
+├── deploy/                     Docker Compose + Caddy all-in-one deployment
 └── frontend/                   bun workspaces
     └── packages/
-        ├── landing/            apex domain (landing page, prerendered static site)
-        └── admin/              dash domain (admin dashboard SPA, optional)
+        ├── landing/            landing page (React Router 8 prerendered static site)
+        └── admin/              admin dashboard SPA (optional, mounts at /dash or its own domain)
 ```
 
 backend / landing / admin are **fully decoupled**:
-- **backend**: JSON API, deployable on its own
-- **landing**: landing page + backend doc links + "Enter Console" entry (points to the dash domain). Works even if you never deploy admin
-- **admin**: admin dashboard, only meaningful when the backend has `ADMIN_TOKEN` configured
+- **backend**: JSON API backed by PostgreSQL and Redis; horizontally scalable
+- **landing**: static showcase + API integration guide + link to the console. Works without admin
+- **admin**: management console (overview, daily trends, site/page editing, Allowed-Origin rules, JSON snapshot export/import, sitemap sync, audit logs), only mounted when `ADMIN_TOKEN` is set
 
-## Run it in 5 minutes
+## Docker Compose deployment (recommended)
+
+`deploy/` bundles PostgreSQL 18 + Redis 8 (AOF everysec) + the Rust backend + Caddy (serving the landing page, `/dash/` admin SPA, and proxying `/api`):
 
 ```bash
-# Terminal 1 — backend
-cd backend && ADMIN_TOKEN=test-token cargo run
+cd deploy
+cp env.example .env            # fill in POSTGRES_PASSWORD, ADMIN_TOKEN, and your site URL
+docker compose up -d --build   # listens on 127.0.0.1:8873 by default (for Cloudflare Tunnel / reverse proxy)
+```
 
-# Terminal 2 — landing
+To let Caddy terminate HTTPS directly, set `CADDY_SITE=bsz.example.com` in `.env` and publish ports 80/443.
+
+### Migrating from legacy SQLite (`data.db`)
+
+v0.3 ships a built-in migration CLI that imports sites, pages, and historical visitor hashes (seeding Redis HLL + `uv_base` so returning visitors stay deduplicated and UV totals remain continuous):
+
+```bash
+# Dry run first (writes nothing)
+docker compose run --rm -v /path/to/data.db:/tmp/data.db:ro \
+  busuanzi migrate-sqlite /tmp/data.db --dry-run
+
+# Actual import
+docker compose run --rm -v /path/to/data.db:/tmp/data.db:ro \
+  busuanzi migrate-sqlite /tmp/data.db
+```
+
+You can also upload a JSON snapshot or legacy `data.db` from the admin console under Settings → Data tools.
+
+## Local development
+
+```bash
+# 1. Start PostgreSQL and Redis (e.g. via Docker)
+docker run -d --name bsz-pg -e POSTGRES_USER=bsz -e POSTGRES_PASSWORD=bsz -e POSTGRES_DB=bsz -p 5432:5432 postgres:18-alpine
+docker run -d --name bsz-redis -p 6379:6379 redis:8-alpine redis-server --appendonly yes --appendfsync everysec
+
+# 2. Start the backend
+cd backend && \
+  DATABASE_URL=postgres://bsz:bsz@127.0.0.1:5432/bsz \
+  REDIS_URL=redis://127.0.0.1:6379 \
+  ADMIN_TOKEN=test-token cargo run
+
+# 3. Start landing
 cd frontend && bun install
 bun run dev:landing        # http://localhost:12702
 
-# Terminal 3 — admin
+# 4. Start admin
 bun run dev:admin          # http://localhost:12705
 ```
 
@@ -43,41 +79,26 @@ bun run dev:admin          # http://localhost:12705
 
 By default the backend does **not** mount `/api/admin/*`. To enable the admin dashboard:
 
-1. Set a non-empty `ADMIN_TOKEN` in `backend/.env` (or as an env var)
-2. Restart the backend — the log shows `Admin API mounted at /api/admin/*`
-3. In the admin frontend's welcome page, enter the backend URL + the same token
+1. Set a non-empty `ADMIN_TOKEN` env var (or in `deploy/.env`)
+2. Start / restart the backend
+3. Open `/dash/` (or your standalone admin domain) and enter the backend URL + the same token
 
-When the token is empty, the entire `/api/admin/*` route does not exist (404, not 401).
+When the token is empty, `/api/admin/*` routes do not exist (404, not 401). All admin endpoints authenticate via headers; SSE sync exchanges the token for a short-lived single-use ticket (`POST /api/admin/sync/ticket`) instead of putting tokens in URLs.
 
-## Domain suggestion: apex + dash
+## Separate deployment (optional)
 
-A typical two-domain deployment:
+Besides the all-in-one Caddy stack, you can deploy each piece independently:
 
-| Domain | Content | Deploy to |
+| Piece | Build command | Typical host |
 |---|---|---|
-| `bsz.example.com` (apex) | landing | GitHub Pages / Cloudflare Pages |
-| `dash.bsz.example.com` (dash) | admin | GitHub Pages / Cloudflare Pages |
-| `api.bsz.example.com` or `bsz.example.com/api` | backend | VPS + nginx |
-
-Build commands:
-
-```bash
-# landing → apex
-bun run build:landing
-# output in frontend/packages/landing/dist/
-
-# admin → dash
-VITE_API_BASE_URL=https://bsz.example.com \
-  bun run build:admin
-# output in frontend/packages/admin/dist/
-```
-
-Deploying only the landing page (no admin) is perfectly fine — admin is optional.
+| landing | `cd frontend && bun run build:landing` | Cloudflare Pages / GitHub Pages |
+| admin | `cd frontend && VITE_API_BASE_URL=https://bsz.example.com bun run build:admin` | Cloudflare Pages / GitHub Pages (sub-path: `BASE_PATH=/dash`) |
+| backend | `ghcr.io/adingapkgg/bsz` or Release binary | Docker Compose / VPS + Caddy |
 
 See also:
-- [Backend docs](backend/README.md) — config, systemd, API contract, nginx
-- [Landing docs](frontend/packages/landing/README.md) — apex deployment
-- [Admin docs](frontend/packages/admin/README.md) — dash deployment, connection management
+- [Backend docs](backend/README.en.md) — env vars, PostgreSQL/Redis model, API contract, Caddy, systemd
+- [Landing docs](frontend/packages/landing/README.md) — static build & SEO
+- [Admin docs](frontend/packages/admin/README.md) — dashboard deployment & connections
 
 ## License
 

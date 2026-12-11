@@ -2,52 +2,65 @@
 
 [简体中文](README.md) · [English](README.en.md) · **日本語**
 
-Rust バックエンド。以下を提供します：
+**Redis**（リアルタイム集計・HyperLogLog による UV 重複排除）と **PostgreSQL**（永続化・日別推移・操作ログ）を組み合わせた Rust + Axum バックエンドです：
 
-- 公開統計 API（`POST /api`, `GET /api`, `PUT /api`, `GET /ping`）
+- 公開統計 API（`POST /api`, `GET /api`, `PUT /api`, `GET /ping`, `GET /`）
 - オプションの Admin API（`/api/admin/*`）。`ADMIN_TOKEN` が空でない場合のみマウント
+- 内蔵 CLI：`migrate-sqlite`（旧 `data.db` 移行）と `healthcheck`（コンテナヘルスチェック）
 
 ## クイックスタート
 
 ```bash
-# ビルドして実行
-cargo run
+# 依存サービス（PostgreSQL + Redis）を起動
+docker run -d --name bsz-pg -e POSTGRES_USER=bsz -e POSTGRES_PASSWORD=bsz -e POSTGRES_DB=bsz -p 5432:5432 postgres:18-alpine
+docker run -d --name bsz-redis -p 6379:6379 redis:8-alpine redis-server --appendonly yes --appendfsync everysec
 
-# 統計 API のみ有効（デフォルト）
-PORT=12700 ./target/release/busuanzi-rs
+# 統計 API のみ有効
+DATABASE_URL=postgres://bsz:bsz@127.0.0.1:5432/bsz \
+REDIS_URL=redis://127.0.0.1:6379 \
+  cargo run
 
-# admin API を有効化
-ADMIN_TOKEN=$(openssl rand -hex 16) cargo run
+# Admin API を有効化
+DATABASE_URL=postgres://bsz:bsz@127.0.0.1:5432/bsz \
+REDIS_URL=redis://127.0.0.1:6379 \
+ADMIN_TOKEN=$(openssl rand -hex 16) \
+  cargo run
 ```
+
+起動時に `migrations/` の SQL マイグレーションを自動適用し、PostgreSQL から当日分の Redis カウンターを整合します。
 
 ## 環境変数
 
 | 変数 | 説明 | デフォルト |
 |------|------|--------|
+| `BIND` | リッスンアドレス全体（例：`127.0.0.1:12700`）。指定時は `PORT` より優先 | `0.0.0.0:<PORT>` |
 | `PORT` | 待ち受けポート | `12700` |
-| `ADMIN_TOKEN` | 空でない場合 `/api/admin/*` をマウントし、Bearer 認証として使用 | _（空 → admin はマウントされない）_ |
-| `SAVE_INTERVAL` | 永続化の間隔（秒） | `30` |
-| `MAX_BODY_SIZE` | アップロードサイズの上限 | `100MB` |
+| `DATABASE_URL` | PostgreSQL 接続文字列 | **必須** |
+| `REDIS_URL` | Redis 接続文字列 | `redis://127.0.0.1:6379` |
+| `REDIS_PREFIX` | Redis キープレフィックス | `bsz` |
+| `ADMIN_TOKEN` | 空でない場合 `/api/admin/*` をマウント（定数時間比較） | _（空 → マウントしない）_ |
+| `FLUSH_INTERVAL_MS` | 変更分を PostgreSQL へ書き出す間隔（ミリ秒） | `2000` |
+| `RECONCILE_INTERVAL_SECS` | Redis ↔ PostgreSQL 定期整合の間隔（秒） | `3600` |
+| `STATS_TZ` | 日別集計の区切りタイムゾーン（例：`+08:00` / `Z`） | `+08:00` |
+| `RATE_LIMIT` | 公開 `/api` の IP あたり 10 秒間の最大リクエスト数（`0` で無効） | `120` |
+| `MAX_BODY_SIZE` | アップロードサイズ上限（例：`100MB`） | `100MB` |
+| `LOG_RETENTION_DAYS` | 操作ログ保持日数（`0` で無期限） | `90` |
 
-環境変数は `.env` に入れることもできます：
-
-```bash
-cp example/.env .env
-```
+設定例は [`example/env.example`](example/env.example) を参照してください。
 
 ## ADMIN_TOKEN の挙動
 
 | `ADMIN_TOKEN` の値 | 挙動 |
 |---|---|
-| 未設定 / 空文字列 | `/api/admin/*` ルートはマウントされず、リクエストは 404 |
-| 空でない任意の文字列 | `/api/admin/*` をマウント。呼び出しには `Authorization: Bearer <token>` が必要 |
+| 未設定 / 空文字列 | `/api/admin/*` ルートはマウントされず 404 を返す |
+| 空でない任意の文字列 | `/api/admin/*` をマウント。`Authorization: Bearer <token>` または `X-Admin-Token` が必要 |
 
-「token 未設定時にアクセスを許可する」開発モードはもうありません — admin が必要なら token を設定し、不要なら設定しないでください。
+クエリパラメータによるトークン認証は廃止され、SSE 同期は使い捨てチケットで認証します。
 
 ## 公開 API
 
 ```bash
-# 1回カウントしてデータを返す
+# 1 回カウントしてデータを返す
 curl -X POST http://localhost:12700/api \
   -H "x-bsz-referer: https://example.com/page" \
   -c cookies.txt -b cookies.txt
@@ -55,7 +68,7 @@ curl -X POST http://localhost:12700/api \
 # 取得のみ、カウントなし
 curl http://localhost:12700/api -H "x-bsz-referer: https://example.com/page"
 
-# 送信のみ、返却なし
+# 送信のみ、レスポンスなし（204）
 curl -X PUT http://localhost:12700/api -H "x-bsz-referer: https://example.com/page"
 
 # ヘルスチェック
@@ -65,67 +78,73 @@ curl http://localhost:12700/ping
 レスポンス形式：
 
 ```json
-{ "success": true, "data": { "site_pv": 1234, "site_uv": 567, "page_pv": 89 } }
+{ "success": true, "message": "ok", "data": { "site_pv": 1234, "site_uv": 567, "page_pv": 89 } }
 ```
+
+サイトに `allowed_origin` を設定している場合、一致しない `Origin` を持つ書き込みリクエストは `403` になります。
 
 ## Admin API
 
-すべての admin エンドポイントは `/api/admin/` プレフィックス配下にあり、`Authorization: Bearer <ADMIN_TOKEN>` が必要です。
+すべての管理エンドポイントは `/api/admin/` 配下にあり、`Authorization: Bearer <ADMIN_TOKEN>`（または `X-Admin-Token`）が必要です：
 
 | メソッド | パス | 説明 |
 |---|---|---|
 | GET | `/api/admin/stats` | 総覧統計 |
-| GET | `/api/admin/keys?count=N` | サイト一覧 |
-| POST | `/api/admin/keys/update` | PV/UV を編集 |
+| GET | `/api/admin/stats/daily?days=30` | 全サイト日別 PV / UV 推移（最大 365 日・欠損日ゼロ埋め） |
+| GET | `/api/admin/sites/{site_key}/daily?days=30` | サイト別日別 PV / UV 推移 |
+| GET | `/api/admin/keys?cursor=&count=N` | サイト一覧（`page_count` と `allowed_origin` を含む） |
+| POST | `/api/admin/keys/update` | サイト PV / UV を編集 |
+| POST | `/api/admin/keys/origin` | サイトの `allowed_origin` を設定・解除 |
 | POST | `/api/admin/keys/rename` | サイト名を変更 |
-| POST | `/api/admin/keys/merge` | サイトを統合 |
-| DELETE | `/api/admin/keys?site_key=...` | サイトを削除 |
+| POST | `/api/admin/keys/merge` | サイトを統合（Redis HLL + ページ + 日別集計） |
+| DELETE | `/api/admin/keys?site_key=...` | サイト削除（`page_key` 指定時はページのみ削除） |
 | POST | `/api/admin/keys/batch-delete` | サイトを一括削除 |
-| GET | `/api/admin/pages?site_key=...&count=N` | ページ一覧 |
+| GET | `/api/admin/pages?site_key=...&cursor=&count=N` | ページ一覧 |
 | POST | `/api/admin/pages/update` | ページ PV を編集 |
 | POST | `/api/admin/pages/batch-delete` | ページを一括削除 |
-| GET | `/api/admin/logs?page=N&size=M` | 操作ログ |
-| GET | `/api/admin/export?token=...` | `data.db` をダウンロード（SSE フレンドリーな query 認証） |
-| POST | `/api/admin/import` | `data.db` をアップロードして置換 |
-| GET | `/api/admin/sync?sitemap_url=...&token=...` | SSE：sitemap から旧 busuanzi データを同期 |
-| POST | `/api/admin/sync/upload` | sitemap XML をアップロード（`/sync?sync_id=...` と組み合わせ） |
+| GET | `/api/admin/logs?page=N&size=M` | 操作ログ（RFC 3339 UTC） |
+| GET | `/api/admin/export` | JSON スナップショットをダウンロード（`busuanzi-YYYYMMDD-HHMMSS.json`） |
+| POST | `/api/admin/import` | JSON スナップショットまたは旧 SQLite `data.db` をアップロードして置換 |
+| POST | `/api/admin/sync/upload` | sitemap XML をアップロード（`sync_id` を返却） |
+| POST | `/api/admin/sync/ticket` | 60 秒有効の使い捨て SSE チケットを発行 |
+| GET | `/api/admin/sync?ticket=...&sitemap_url=...` | SSE：旧 busuanzi から履歴統計を同期 |
 
-総当たり対策：連続5回失敗した IP を5分間ロックします（ミドルウェア層、`backend/src/middleware/admin_auth.rs`）。
+総当たり対策：認証に 5 回連続失敗した IP を 5 分間ロックします（`backend/src/http/admin_auth.rs`）。
 
-## CORS
+## ストレージと永続化
 
-バックエンドはリクエスト元のミラーリング + 資格情報を有効にしており、フロントエンドからのクロスオリジン呼び出しを許可します。許可されるヘッダー：`Content-Type`、`Authorization`、`X-Admin-Token`、`x-bsz-referer`。
+- **Redis（ホットパス）**：1 回の `POST /api` をアトミックパイプラインで処理（`INCR` + 固定鍵 `SipHasher13(0, 0)` による `PFADD` + 当日カウンター）。表示 UV = `uv_base + PFCOUNT(hll)`。`appendonly yes --appendfsync everysec` を推奨。
+- **PostgreSQL（永続化・検索）**：`FLUSH_INTERVAL_MS`（既定 2 秒）ごとおよび SIGINT/SIGTERM 時に変更分をまとめて UPSERT。1 時間ごとの整合と日次ロールオーバーで HLL の `DUMP` を `sites.uv_hll` へ保存し、期限切れの日別キーと古いログを整理します。
+- **復旧**：Redis が空で再起動しても、起動時および定期整合で PostgreSQL からベースラインと `uv_hll` を自動復元します。
+
+## 旧 SQLite (`data.db`) からの移行
+
+```bash
+# まずドライランで確認
+busuanzi-rs migrate-sqlite /path/to/data.db --dry-run
+
+# サイト・ページ・訪問者ハッシュを移行（Redis HLL と uv_base へ投入し UV を連続維持）
+busuanzi-rs migrate-sqlite /path/to/data.db
+
+# カウントのみ移行（訪問者ハッシュをスキップ）
+busuanzi-rs migrate-sqlite /path/to/data.db --skip-visitors
+```
 
 ## デプロイ
 
-### systemd
+ルート直下の [`../deploy`](../deploy) にある Docker Compose + Caddy 構成を推奨します。ベアメタル構成の場合：
+
+- **systemd**：[`example/bsz.service`](example/bsz.service) と [`example/env.example`](example/env.example) を参照
+- **Caddy**：[`example/Caddyfile`](example/Caddyfile) を参照（HTTP/3、SSE 用 `flush_interval -1`、`100MB` 上限、セキュリティヘッダー設定済み）
+
+## テスト
 
 ```bash
-sudo mkdir -p /opt/bsz
-sudo cp target/release/busuanzi-rs /opt/bsz/
-sudo cp example/.env /opt/bsz/.env       # 編集して ADMIN_TOKEN を記入
-sudo cp example/bsz.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now bsz
+# ユニットテスト（外部サービス不要）
+cargo test --lib
+
+# 全テスト（ユニット + PostgreSQL/Redis 結合テスト。テスト DB を TRUNCATE します）
+TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/bsz_test \
+TEST_REDIS_URL=redis://127.0.0.1:6379 \
+  cargo test --locked
 ```
-
-### Nginx
-
-2つの例があります。デプロイ構成に応じて1つを選んでください（どちらも HTTP/3 + HTTP/2 + HSTS + SSL 対応で、`/api/admin/sync` SSE エンドポイント向けに buffer を無効化しています）：
-
-| ファイル | 構成 |
-|---|---|
-| [`example/nginx.conf`](example/nginx.conf) | **API リバースプロキシのみ** — フロントエンドは GitHub/Cloudflare Pages に別途デプロイ。nginx はバックエンドへの転送のみで、クロスオリジンは axum CORS が処理 |
-| [`example/nginx-all-in-one.conf`](example/nginx-all-in-one.conf) | **単一ドメイン一体型** — 同一ドメインで `/` が landing、`/api` がバックエンド、`/dash` が admin を返す。すべて1台の VPS 上 |
-
-## データ永続化
-
-SQLite データベース `data.db`（起動時に作業ディレクトリから読み込み）：
-
-- `SAVE_INTERVAL` 秒ごとに自動保存
-- SIGINT/SIGTERM 時にも保存
-- バックアップ：`data.db` をコピーするだけ
-
-## 旧 busuanzi からの移行
-
-admin を有効化した後、フロントエンドの「インポート → Sitemap 同期」で sitemap URL を貼り付けると、busuanzi.ibruce.info から履歴データを自動取得します（上書きせず増分マージ）。
