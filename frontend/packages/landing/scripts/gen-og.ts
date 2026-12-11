@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+
 // Regenerate public/og.png from scripts/og-template.html using headless
 // system Chrome on macOS. No npm deps — just shell out to Chrome's
 // built-in --screenshot flag.
@@ -8,10 +9,10 @@
 // On Linux/Windows: adapt CHROME_BIN below to your installed browser
 // (e.g. /usr/bin/google-chrome, /usr/bin/chromium).
 
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { spawnSync } from "node:child_process";
 
 const CHROME_BIN = process.env.CHROME_BIN ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
@@ -22,7 +23,7 @@ if (!existsSync(CHROME_BIN)) {
   process.exit(1);
 }
 
-const ROOT = resolve(import.meta.dir, "..");
+const ROOT = resolve(import.meta.dirname, "..");
 const TEMPLATE = resolve(ROOT, "scripts/og-template.html");
 const OUT = resolve(ROOT, "public/og.png");
 

@@ -1,0 +1,44 @@
+# AGENTS.md
+
+给在这个仓库里干活的 AI 代理看的速查。规则只写这里，各包的细节看各自的 README。
+
+## 定位
+
+- `backend/`：Rust / axum 单二进制，JSON API + SQLite（`data.db`，相对工作目录）。
+- `frontend/packages/landing/`：介绍页，React Router 8 预渲染静态站（`/`、`/en`、`/ja`）。
+- `frontend/packages/admin/`：管理后台 SPA（React Router 8，`ssr: false`）。
+- 没有共享 UI 包：两个前端各自独立，组件都来自 `@cloudflare/kumo`。
+
+## 工具与端口
+
+- 包管理器是 **bun**（`cd frontend && bun install`），不要换成 npm / pnpm / yarn。
+- 默认端口有固定含义，别改：后端 `12700`、landing `12702`、admin `12705`。并发跑第二套实例时顺延（`12701` / `12703` / `12706`）。
+- 本地起后端：`cd backend && PORT=12700 ADMIN_TOKEN=dev-token cargo run`。空 token 时 `/api/admin/*` 整个不挂载（404）。
+- 前端本地开发：`bun run dev:landing`、`bun run dev:admin`（在 `frontend/` 下），产物都是 `dist/`。
+- Node ≥ 22.12。
+
+## 提交前要跑的检查
+
+和 `.github/workflows/check.yml` 保持一致：
+
+```bash
+cd frontend && bun install --frozen-lockfile && bun run check   # format:check + lint + typecheck
+bun run build:admin && bun run build:landing                    # 入口仍在 frontend/
+cd ../backend && cargo fmt --check && cargo clippy --D warnings && cargo build --locked
+```
+
+- 格式化和 lint 只用 Biome（`bun run format` 自动修）。不要引入别的 formatter。
+- 只改了几个文件时可以只跑 `bunx biome check <文件…>` 和对应包的 `bun run typecheck`。
+
+## 前端约定
+
+- 主题靠 `<html data-mode="light|dark">`，跟随系统，没有手动开关；样式只用 Kumo 的语义 token（`bg-kumo-base`、`text-kumo-subtle`、`border-kumo-line`…），不写 `dark:` 变体。
+- Kumo 的 `Text` 组件没有 `className`；需要自定义样式时用原生标签 + token 类。
+- 弹层必须一直渲染，用 `open` 控制；`LayerCard` 不要嵌套。
+- 用户说「用某个 UI 库」时，指的是那个真实的库本身（装包、用它自带的组件/CLI），不是照着它的样式手搓一套。
+- landing 的文案在 `app/i18n.ts`（zh / en / ja 三份都要补齐）；admin 的在 `app/lib/i18n.ts`。
+- 环境变量一律 `VITE_` 前缀，构建期注入；admin 部署在子路径用 `BASE_PATH=/dash`。
+
+## 文档
+
+仓库里的文档给人读：中文为主，根目录有 `README.en.md` / `README.ja.md` 对应翻译。改了命令、端口或部署方式时三份一起改。

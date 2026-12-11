@@ -6,7 +6,14 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["packages/*/src/**", "packages/*/scripts/**", "packages/*/vite.config.ts"]
+    "includes": [
+      "packages/*/app/**",
+      "packages/*/src/**",
+      "packages/*/scripts/**",
+      "packages/*/vite.config.ts",
+      "packages/*/react-router.config.ts",
+      "packages/*/base.ts"
+    ]
   },
   "formatter": {
     "enabled": true,
@@ -86,19 +93,6 @@
         "rules": {
           "suspicious": {
             "noConsole": "off"
-          }
-        }
-      }
-    },
-    {
-      "includes": ["packages/shared/src/components/ui/**"],
-      "linter": {
-        "rules": {
-          "suspicious": {
-            "noExplicitAny": "off"
-          },
-          "correctness": {
-            "noUnusedFunctionParameters": "off"
           }
         }
       }

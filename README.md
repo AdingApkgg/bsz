@@ -16,8 +16,7 @@
 ├── backend/                    Rust 后端 — 统计 API + 可选 Admin API
 └── frontend/                   bun workspaces
     └── packages/
-        ├── shared/             共用 UI 组件 + theme + tailwind preset
-        ├── landing/            apex 域（介绍页，纯静态）
+        ├── landing/            apex 域（介绍页，预渲染静态站）
         └── admin/              dash 域（管理后台 SPA，可选部署）
 ```
 

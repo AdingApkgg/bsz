@@ -1,0 +1,75 @@
+/*
+ * Kumo ships its tokens and component styles through Tailwind's cascade
+ * layers, so its import has to come before tailwindcss itself. The explicit
+ * @source is needed because Tailwind never scans node_modules on its own.
+ */
+@source "../node_modules/@cloudflare/kumo/dist/**/*.{js,mjs}";
+
+@import "@cloudflare/kumo/styles/tailwind";
+@import "tailwindcss";
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    @apply bg-kumo-canvas text-kumo-default antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background: color-mix(in oklch, var(--color-kumo-brand) 25%, transparent);
+  }
+}
+
+@layer components {
+  /*
+   * Section entrance. Deliberately plain CSS rather than a JS animation
+   * library: the pages are prerendered, so content has to animate in before
+   * (and without) hydration. `both` keeps a section invisible through its
+   * stagger delay; the delay itself comes from a variable set per section.
+   */
+  .section {
+    animation: section-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation-delay: var(--section-delay, 0ms);
+  }
+
+  /* Hero mark: small overshoot so the brand icon lands with a bit of life. */
+  .hero-icon {
+    animation: hero-icon-in 560ms cubic-bezier(0.34, 1.45, 0.64, 1) both;
+  }
+}
+
+@keyframes section-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes hero-icon-in {
+  from {
+    opacity: 0;
+    transform: scale(0.5) rotate(-24deg);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .section,
+  .hero-icon {
+    animation: none;
+  }
+}
