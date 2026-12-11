@@ -1,157 +1,160 @@
-mod api;
-mod config;
-mod core;
-mod middleware;
-mod state;
+//! busuanzi-rs — self-hosted visitor counter. See `lib.rs` for the implementation.
 
-use axum::extract::DefaultBodyLimit;
-use axum::http::{header, HeaderName, Method};
-use axum::{
-    middleware as axum_middleware,
-    routing::{delete, get, post, put},
-    Json, Router,
-};
-use serde_json::json;
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
-use tower_http::cors::CorsLayer;
-use tower_http::trace::TraceLayer;
 
-use crate::config::CONFIG;
+use busuanzi_rs::{
+    cli::{self, Command},
+    config::CONFIG,
+    http,
+    store::{flush, Store},
+};
 
-fn admin_routes() -> Router {
-    Router::new()
-        .route("/keys", get(api::admin::list_keys_handler))
-        .route("/keys", delete(api::admin::delete_key_handler))
-        .route("/keys/update", post(api::admin::update_key_handler))
-        .route("/keys/rename", post(api::admin::rename_key_handler))
-        .route("/keys/merge", post(api::admin::merge_key_handler))
-        .route(
-            "/keys/batch-delete",
-            post(api::admin::batch_delete_keys_handler),
+fn main() {
+    dotenvy::dotenv().ok();
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
         )
-        .route("/pages", get(api::admin::list_pages_handler))
-        .route("/pages/update", post(api::admin::update_page_handler))
-        .route(
-            "/pages/batch-delete",
-            post(api::admin::batch_delete_pages_handler),
-        )
-        .route("/stats", get(api::admin::stats_handler))
-        .route("/logs", get(api::admin::logs_handler))
-        .route("/export", get(api::admin::export_handler))
-        .route("/import", post(api::admin::import_handler))
-        .route("/sync", get(api::admin::sync_handler))
-        .route("/sync/upload", post(api::admin::sync_upload_handler))
-        .layer(DefaultBodyLimit::max(CONFIG.max_body_size))
-        .layer(axum_middleware::from_fn(
-            middleware::admin_auth::admin_auth_middleware,
-        ))
-}
+        .init();
 
-async fn root() -> Json<serde_json::Value> {
-    Json(json!({
-        "name": env!("CARGO_PKG_NAME"),
-        "version": env!("CARGO_PKG_VERSION"),
-        "admin_enabled": !CONFIG.admin_token.is_empty(),
-    }))
-}
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let command = cli::parse(&args).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(2);
+    });
 
-#[tokio::main]
-async fn main() {
-    tracing_subscriber::fmt::init();
-
-    if let Err(e) = state::load() {
-        tracing::error!("Failed to load data: {}", e);
-    }
-
-    tokio::spawn(async {
-        let interval = Duration::from_secs(CONFIG.save_interval);
-        loop {
-            tokio::time::sleep(interval).await;
-            if let Err(e) = state::save().await {
-                tracing::error!("Failed to save data: {}", e);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        match command {
+            Command::Version => {
+                println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
+            }
+            Command::Healthcheck => {
+                if let Err(e) = cli::healthcheck().await {
+                    eprintln!("unhealthy: {e}");
+                    std::process::exit(1);
+                }
+            }
+            Command::MigrateSqlite {
+                path,
+                skip_visitors,
+                dry_run,
+            } => {
+                let st = match Store::connect().await {
+                    Ok(st) => Arc::new(st),
+                    Err(e) => {
+                        eprintln!("cannot connect: {e}");
+                        std::process::exit(1);
+                    }
+                };
+                if let Err(e) = cli::migrate_sqlite(st, path, skip_visitors, dry_run).await {
+                    eprintln!("migration failed: {e}");
+                    std::process::exit(1);
+                }
+            }
+            Command::Serve => {
+                if let Err(e) = serve().await {
+                    eprintln!("fatal: {e}");
+                    std::process::exit(1);
+                }
             }
         }
     });
+}
 
-    // systemd 在 stop/restart 时发的是 SIGTERM，只监听 ctrl_c（SIGINT）会丢掉最后一个保存周期内的计数。
-    let shutdown = async {
-        #[cfg(unix)]
-        {
-            use tokio::signal::unix::{signal, SignalKind};
-            match signal(SignalKind::terminate()) {
-                Ok(mut terminate) => {
-                    tokio::select! {
-                        _ = tokio::signal::ctrl_c() => {}
-                        _ = terminate.recv() => {}
-                    }
-                }
-                Err(e) => {
-                    tracing::error!("Failed to install SIGTERM handler: {}", e);
-                    tokio::signal::ctrl_c().await.ok();
-                }
+async fn serve() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let st = Arc::new(Store::connect().await?);
+    tracing::info!(
+        version = env!("CARGO_PKG_VERSION"),
+        addr = %CONFIG.bind,
+        "busuanzi-rs listening"
+    );
+
+    // Make Redis whole before serving and on every tick: Redis must never be behind PostgreSQL.
+    if let Err(e) = flush::reconcile(&st, &[st.today()]).await {
+        tracing::error!("startup reconcile failed: {e}");
+    }
+    if let Err(e) = flush::housekeeping(&st).await {
+        tracing::error!("startup housekeeping failed: {e}");
+    }
+
+    tokio::spawn(flush_loop(st.clone()));
+    tokio::spawn(reconcile_loop(st.clone()));
+    tokio::spawn(housekeeping_loop(st.clone()));
+
+    let listener = tokio::net::TcpListener::bind(CONFIG.bind).await?;
+    axum::serve(
+        listener,
+        http::app(st.clone()).into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown(st.clone()))
+    .await?;
+    Ok(())
+}
+
+async fn flush_loop(st: Arc<Store>) {
+    let mut tick = tokio::time::interval(CONFIG.flush_interval);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tick.tick().await;
+        if let Err(e) = flush::flush_dirty(&st).await {
+            tracing::error!("flush failed: {e}");
+        }
+    }
+}
+
+async fn reconcile_loop(st: Arc<Store>) {
+    let mut tick = tokio::time::interval(CONFIG.reconcile_interval);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tick.tick().await;
+        if let Err(e) = flush::reconcile(&st, &[st.today()]).await {
+            tracing::error!("reconcile failed: {e}");
+        }
+    }
+}
+
+async fn housekeeping_loop(st: Arc<Store>) {
+    let mut tick = tokio::time::interval(Duration::from_secs(60));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tick.tick().await;
+        if let Err(e) = flush::housekeeping(&st).await {
+            tracing::error!("housekeeping failed: {e}");
+        }
+    }
+}
+
+async fn shutdown(st: Arc<Store>) {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut sig) => {
+                sig.recv().await;
+            }
+            Err(e) => {
+                tracing::error!("Failed to install SIGTERM handler: {}", e);
+                std::future::pending::<()>().await;
             }
         }
-        #[cfg(not(unix))]
-        tokio::signal::ctrl_c().await.ok();
-
-        tracing::info!("Shutting down, saving data...");
-        if let Err(e) = state::save().await {
-            tracing::error!("Failed to save on shutdown: {}", e);
-        }
     };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
 
-    // CORS — frontend may be hosted on a different origin (GitHub Pages, Cloudflare Pages, ...).
-    let cors_layer = CorsLayer::new()
-        .allow_origin(tower_http::cors::AllowOrigin::mirror_request())
-        .allow_methods([
-            Method::GET,
-            Method::POST,
-            Method::PUT,
-            Method::DELETE,
-            Method::OPTIONS,
-        ])
-        .allow_headers([
-            header::CONTENT_TYPE,
-            header::AUTHORIZATION,
-            HeaderName::from_static("x-admin-token"),
-            HeaderName::from_static("x-bsz-referer"),
-        ])
-        .allow_credentials(true)
-        .expose_headers([header::SET_COOKIE]);
-
-    let mut app = Router::new()
-        .route("/", get(root))
-        .route("/api", post(api::handlers::api_handler))
-        .route("/api", get(api::handlers::get_handler))
-        .route("/api", put(api::handlers::put_handler))
-        .route("/ping", get(api::handlers::ping_handler));
-
-    // Admin API is mounted only when ADMIN_TOKEN is configured.
-    // Empty token means the operator does not want a remotely-reachable control plane.
-    if !CONFIG.admin_token.is_empty() {
-        app = app.nest("/api/admin", admin_routes());
+    tokio::select! {
+        _ = ctrl_c => {}
+        _ = terminate => {}
     }
-
-    let app = app
-        .layer(axum_middleware::from_fn(
-            middleware::identity::identity_middleware,
-        ))
-        .layer(cors_layer)
-        .layer(TraceLayer::new_for_http());
-
-    let addr: SocketAddr = CONFIG.web_addr.parse().expect("Invalid address");
-    tracing::info!("Busuanzi listening on {}", addr);
-    if CONFIG.admin_token.is_empty() {
-        tracing::info!("Admin API disabled (set ADMIN_TOKEN to enable)");
-    } else {
-        tracing::info!("Admin API mounted at /api/admin/*");
+    tracing::info!("Shutting down, flushing data...");
+    if let Err(e) = flush::flush_dirty(&st).await {
+        tracing::error!("Failed to flush on shutdown: {}", e);
     }
-    tracing::info!("Data saves every {}s", CONFIG.save_interval);
-
-    let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown)
-        .await
-        .unwrap();
 }
