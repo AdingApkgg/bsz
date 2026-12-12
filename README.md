@@ -28,7 +28,7 @@
 
 ## Docker Compose 一键部署（推荐）
 
-`deploy/` 打包了 PostgreSQL 18 + Redis 8（AOF everysec）+ Rust 后端 + Caddy（同时承载介绍页、`/dash/` 管理后台与 `/api` 反代）：
+`deploy/` 打包了 PostgreSQL 19 + Redis 8（AOF everysec）+ Rust 后端 + Caddy（同时承载介绍页、`/dash/` 管理后台与 `/api` 反代）：
 
 ```bash
 cd deploy
@@ -58,7 +58,7 @@ docker compose run --rm -v /path/to/data.db:/tmp/data.db:ro \
 
 ```bash
 # 1. 启动 PostgreSQL 和 Redis（例如使用 docker）
-docker run -d --name bsz-pg -e POSTGRES_USER=bsz -e POSTGRES_PASSWORD=bsz -e POSTGRES_DB=bsz -p 5432:5432 postgres:18-alpine
+docker run -d --name bsz-pg -e POSTGRES_USER=bsz -e POSTGRES_PASSWORD=bsz -e POSTGRES_DB=bsz -p 5432:5432 postgres:19-alpine
 docker run -d --name bsz-redis -p 6379:6379 redis:8-alpine redis-server --appendonly yes --appendfsync everysec
 
 # 2. 启动后端

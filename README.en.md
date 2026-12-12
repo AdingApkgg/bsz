@@ -28,7 +28,7 @@ backend / landing / admin are **fully decoupled**:
 
 ## Docker Compose deployment (recommended)
 
-`deploy/` bundles PostgreSQL 18 + Redis 8 (AOF everysec) + the Rust backend + Caddy (serving the landing page, `/dash/` admin SPA, and proxying `/api`):
+`deploy/` bundles PostgreSQL 19 + Redis 8 (AOF everysec) + the Rust backend + Caddy (serving the landing page, `/dash/` admin SPA, and proxying `/api`):
 
 ```bash
 cd deploy
@@ -58,7 +58,7 @@ You can also upload a JSON snapshot or legacy `data.db` from the admin console u
 
 ```bash
 # 1. Start PostgreSQL and Redis (e.g. via Docker)
-docker run -d --name bsz-pg -e POSTGRES_USER=bsz -e POSTGRES_PASSWORD=bsz -e POSTGRES_DB=bsz -p 5432:5432 postgres:18-alpine
+docker run -d --name bsz-pg -e POSTGRES_USER=bsz -e POSTGRES_PASSWORD=bsz -e POSTGRES_DB=bsz -p 5432:5432 postgres:19-alpine
 docker run -d --name bsz-redis -p 6379:6379 redis:8-alpine redis-server --appendonly yes --appendfsync everysec
 
 # 2. Start the backend

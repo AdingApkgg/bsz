@@ -12,7 +12,7 @@ Rust + Axum 后端，使用 **Redis** 承担实时计数与 HyperLogLog UV 去�
 
 ```bash
 # 启动依赖（PostgreSQL + Redis）
-docker run -d --name bsz-pg -e POSTGRES_USER=bsz -e POSTGRES_PASSWORD=bsz -e POSTGRES_DB=bsz -p 5432:5432 postgres:18-alpine
+docker run -d --name bsz-pg -e POSTGRES_USER=bsz -e POSTGRES_PASSWORD=bsz -e POSTGRES_DB=bsz -p 5432:5432 postgres:19-alpine
 docker run -d --name bsz-redis -p 6379:6379 redis:8-alpine redis-server --appendonly yes --appendfsync everysec
 
 # 仅启用统计 API

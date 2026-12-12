@@ -264,7 +264,7 @@ fetch("<your-backend>/api", {
   `pageKey` is pinned to `${location.origin}/`, so all three locale
   routes share one thread.
 - The recommended deployment uses `deploy/docker-compose.yml`
-  (PostgreSQL 18 + Redis 8 + busuanzi backend + Caddy serving the
+  (PostgreSQL 19 + Redis 8 + busuanzi backend + Caddy serving the
   static landing and `/dash` admin SPA). Standalone binaries are also
   published on GitHub Releases and GHCR.
 

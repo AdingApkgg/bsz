@@ -12,7 +12,7 @@ Rust + Axum backend backed by **Redis** (real-time counters & HyperLogLog UV ded
 
 ```bash
 # Start dependencies (PostgreSQL + Redis)
-docker run -d --name bsz-pg -e POSTGRES_USER=bsz -e POSTGRES_PASSWORD=bsz -e POSTGRES_DB=bsz -p 5432:5432 postgres:18-alpine
+docker run -d --name bsz-pg -e POSTGRES_USER=bsz -e POSTGRES_PASSWORD=bsz -e POSTGRES_DB=bsz -p 5432:5432 postgres:19-alpine
 docker run -d --name bsz-redis -p 6379:6379 redis:8-alpine redis-server --appendonly yes --appendfsync everysec
 
 # Stats API only

@@ -7,7 +7,7 @@
 - `backend/`：Rust / axum 后端，JSON API + Redis（实时计数 & HyperLogLog UV 去重）+ PostgreSQL（持久化、按日趋势与操作日志）。
 - `frontend/packages/landing/`：介绍页，React Router 8 预渲染静态站（`/`、`/en`、`/ja`）。
 - `frontend/packages/admin/`：管理后台 SPA（React Router 8，`ssr: false`）。
-- `deploy/`：Docker Compose 全栈部署（PostgreSQL 18 + Redis 8 + busuanzi + Caddy）。
+- `deploy/`：Docker Compose 全栈部署（PostgreSQL 19 + Redis 8 + busuanzi + Caddy）。
 - 没有共享 UI 包：两个前端各自独立，组件都来自 `@cloudflare/kumo`。
 
 ## 工具与端口

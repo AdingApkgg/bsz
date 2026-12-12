@@ -28,7 +28,7 @@ backend / landing / admin は**完全に分離**されています：
 
 ## Docker Compose デプロイ（推奨）
 
-`deploy/` には PostgreSQL 18 + Redis 8（AOF everysec）+ Rust バックエンド + Caddy（紹介ページ・`/dash/` 管理画面・`/api` リバースプロキシ）が一式含まれます：
+`deploy/` には PostgreSQL 19 + Redis 8（AOF everysec）+ Rust バックエンド + Caddy（紹介ページ・`/dash/` 管理画面・`/api` リバースプロキシ）が一式含まれます：
 
 ```bash
 cd deploy
@@ -58,7 +58,7 @@ docker compose run --rm -v /path/to/data.db:/tmp/data.db:ro \
 
 ```bash
 # 1. PostgreSQL と Redis を起動（例：Docker）
-docker run -d --name bsz-pg -e POSTGRES_USER=bsz -e POSTGRES_PASSWORD=bsz -e POSTGRES_DB=bsz -p 5432:5432 postgres:18-alpine
+docker run -d --name bsz-pg -e POSTGRES_USER=bsz -e POSTGRES_PASSWORD=bsz -e POSTGRES_DB=bsz -p 5432:5432 postgres:19-alpine
 docker run -d --name bsz-redis -p 6379:6379 redis:8-alpine redis-server --appendonly yes --appendfsync everysec
 
 # 2. バックエンドを起動
