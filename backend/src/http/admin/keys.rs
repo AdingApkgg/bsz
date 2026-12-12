@@ -20,6 +20,9 @@ use super::{fail, ok, settle};
 pub struct ListParams {
     pub cursor: Option<i64>,
     pub count: Option<i64>,
+    pub search: Option<String>,
+    pub sort: Option<String>,
+    pub order: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -32,7 +35,7 @@ pub struct KeyInfo {
     pub allowed_origin: Option<String>,
 }
 
-/// GET /keys?cursor=0&count=20
+/// GET /keys?cursor=0&count=20&search=…&sort=pv&order=desc
 pub async fn list(
     State(st): State<Arc<Store>>,
     Query(p): Query<ListParams>,
@@ -40,9 +43,24 @@ pub async fn list(
     settle(&st).await?;
     let cursor = p.cursor.unwrap_or(0).max(0);
     let count = p.count.unwrap_or(20).clamp(1, 1000);
-    let rows = pg::list_sites(&st.pg, cursor, count).await?;
-    let total = pg::count_sites(&st.pg).await?;
-    let next_cursor = if rows.len() as i64 == count {
+    let search = p.search.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let sort = match p.sort.as_deref() {
+        Some("uv") => pg::SiteSort::Uv,
+        Some("pages") => pg::SiteSort::Pages,
+        Some("key") => pg::SiteSort::Key,
+        _ => pg::SiteSort::Pv,
+    };
+    let order = match p.order.as_deref() {
+        Some("asc") => pg::SortOrder::Asc,
+        Some("desc") => pg::SortOrder::Desc,
+        _ => match sort {
+            pg::SiteSort::Key => pg::SortOrder::Asc,
+            _ => pg::SortOrder::Desc,
+        },
+    };
+    let rows = pg::list_sites_filtered(&st.pg, search, sort, order, cursor, count).await?;
+    let total = pg::count_sites_filtered(&st.pg, search).await?;
+    let next_cursor = if cursor + (rows.len() as i64) < total {
         cursor + count
     } else {
         0
@@ -62,6 +80,55 @@ pub async fn list(
         "data": data,
         "total": total,
         "next_cursor": next_cursor
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct CreateParams {
+    pub site_key: String,
+    pub allowed_origin: Option<String>,
+}
+
+/// POST /keys/create {site_key, allowed_origin?}
+pub async fn create(
+    State(st): State<Arc<Store>>,
+    headers: HeaderMap,
+    Json(p): Json<CreateParams>,
+) -> AppResult<Json<Value>> {
+    let ip = super::super::client_ip(&headers, None);
+    let site_key = p.site_key.trim().to_string();
+    if !key_rules::valid_site_key(&site_key) {
+        return Ok(fail("invalid site_key"));
+    }
+    let origin = match p
+        .allowed_origin
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => match crate::store::origin::parse_allowed_origin(raw) {
+            Ok(parsed) => parsed,
+            Err(_) => return Ok(fail("invalid allowed_origin")),
+        },
+        None => None,
+    };
+    settle(&st).await?;
+    let created = pg::create_site(&st.pg, &site_key, origin.as_deref()).await?;
+    if !created {
+        return Ok(fail("站点已存在"));
+    }
+    if origin.is_some() {
+        st.origins.set(&site_key, origin.clone());
+    }
+    let detail = match &origin {
+        Some(o) => format!("{site_key} (origin={o})"),
+        None => site_key.clone(),
+    };
+    st.log("create_site", detail, ip).await;
+    Ok(ok(json!({
+        "success": true,
+        "created": true,
+        "message": "created"
     })))
 }
 

@@ -26,6 +26,8 @@ pub struct Store {
     pub http: reqwest::Client,
     /// Upstream URL used by sitemap sync (overridable for tests or mirrors).
     pub sync_upstream: String,
+    /// When the store (and process) was initialized.
+    pub started_at: std::time::Instant,
 }
 
 impl Store {
@@ -50,6 +52,7 @@ impl Store {
                 .ok()
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or_else(|| crate::sync_engine::DEFAULT_UPSTREAM.to_string()),
+            started_at: std::time::Instant::now(),
         })
     }
 

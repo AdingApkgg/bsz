@@ -613,3 +613,356 @@ async fn rate_limit_kicks_in_per_ip() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
 }
+
+#[tokio::test]
+async fn keys_search_sort_create_and_csv() {
+    let s = start().await;
+    let auth = format!("Bearer {TOKEN}");
+
+    // Create a site with allowed_origin.
+    let resp = s
+        .client
+        .post(format!("{}/api/admin/keys/create", s.base))
+        .header(AUTHORIZATION, &auth)
+        .json(&json!({
+            "site_key": "alpha.example",
+            "allowed_origin": "https://alpha.example"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(resp["success"], true);
+    assert_eq!(resp["created"], true);
+
+    // Duplicate site_key is rejected.
+    let dup = s
+        .client
+        .post(format!("{}/api/admin/keys/create", s.base))
+        .header(AUTHORIZATION, &auth)
+        .json(&json!({ "site_key": "alpha.example" }))
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(dup["success"], false);
+
+    // Invalid site_key is rejected.
+    let bad = s
+        .client
+        .post(format!("{}/api/admin/keys/create", s.base))
+        .header(AUTHORIZATION, &auth)
+        .json(&json!({ "site_key": "bad key!" }))
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(bad["success"], false);
+
+    // Seed two more sites with different PV/UV/page counts.
+    for path in ["/a", "/b", "/c"] {
+        s.client
+            .post(format!("{}/api", s.base))
+            .headers(referer(&format!("https://beta.example{path}")))
+            .send()
+            .await
+            .unwrap();
+    }
+    for _ in 0..5 {
+        s.client
+            .post(format!("{}/api", s.base))
+            .headers(referer("https://gamma.example/only"))
+            .send()
+            .await
+            .unwrap();
+    }
+
+    // Search filter.
+    let found = s
+        .client
+        .get(format!("{}/api/admin/keys?search=beta", s.base))
+        .header(AUTHORIZATION, &auth)
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(found["total"], 1);
+    assert_eq!(found["data"][0]["site_key"], "beta.example");
+
+    // Sort by key asc, pages desc, pv desc, uv asc.
+    let by_key = s
+        .client
+        .get(format!("{}/api/admin/keys?sort=key&order=asc", s.base))
+        .header(AUTHORIZATION, &auth)
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let keys: Vec<&str> = by_key["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["site_key"].as_str().unwrap())
+        .collect();
+    assert_eq!(keys, vec!["alpha.example", "beta.example", "gamma.example"]);
+
+    let by_pages = s
+        .client
+        .get(format!("{}/api/admin/keys?sort=pages&order=desc", s.base))
+        .header(AUTHORIZATION, &auth)
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(by_pages["data"][0]["site_key"], "beta.example");
+
+    // Pagination next_cursor.
+    let p1 = s
+        .client
+        .get(format!(
+            "{}/api/admin/keys?sort=key&order=asc&cursor=0&count=2",
+            s.base
+        ))
+        .header(AUTHORIZATION, &auth)
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(p1["next_cursor"], 2);
+    let p2 = s
+        .client
+        .get(format!(
+            "{}/api/admin/keys?sort=key&order=asc&cursor=2&count=2",
+            s.base
+        ))
+        .header(AUTHORIZATION, &auth)
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(p2["next_cursor"], 0);
+
+    // CSV export: all sites.
+    let csv_all = s
+        .client
+        .get(format!("{}/api/admin/export/csv", s.base))
+        .header(AUTHORIZATION, &auth)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(csv_all.status(), StatusCode::OK);
+    assert!(csv_all
+        .headers()
+        .get("content-type")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .starts_with("text/csv"));
+    let body_all = csv_all.text().await.unwrap();
+    assert!(
+        body_all.starts_with("site_key,site_pv,site_uv,page_count,allowed_origin,created_at\r\n")
+    );
+    assert!(body_all.contains("alpha.example,0,0,0,https://alpha.example,"));
+
+    // CSV export: single site's pages.
+    let csv_site = s
+        .client
+        .get(format!(
+            "{}/api/admin/export/csv?site_key=beta.example",
+            s.base
+        ))
+        .header(AUTHORIZATION, &auth)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(csv_site.status(), StatusCode::OK);
+    let body_site = csv_site.text().await.unwrap();
+    assert!(body_site.starts_with("page_key,path,pv\r\n"));
+    assert!(body_site.contains("beta.example:/a,/a,1\r\n"));
+}
+
+#[tokio::test]
+async fn pages_search_sort_and_daily() {
+    let s = start().await;
+    let auth = format!("Bearer {TOKEN}");
+
+    for _ in 0..3 {
+        s.client
+            .post(format!("{}/api", s.base))
+            .headers(referer("https://pages.test/zebra"))
+            .send()
+            .await
+            .unwrap();
+    }
+    s.client
+        .post(format!("{}/api", s.base))
+        .headers(referer("https://pages.test/apple"))
+        .send()
+        .await
+        .unwrap();
+
+    // Search pages.
+    let searched = s
+        .client
+        .get(format!(
+            "{}/api/admin/pages?site_key=pages.test&search=zeb",
+            s.base
+        ))
+        .header(AUTHORIZATION, &auth)
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(searched["total"], 1);
+    assert_eq!(searched["data"][0]["path"], "/zebra");
+
+    // Sort by path asc.
+    let sorted = s
+        .client
+        .get(format!(
+            "{}/api/admin/pages?site_key=pages.test&sort=path&order=asc",
+            s.base
+        ))
+        .header(AUTHORIZATION, &auth)
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(sorted["data"][0]["path"], "/apple");
+    assert_eq!(sorted["data"][1]["path"], "/zebra");
+
+    // Per-page daily series (7 points, today has PV=3).
+    let page_daily = s
+        .client
+        .get(format!(
+            "{}/api/admin/pages/daily?page_key=pages.test:/zebra&days=7",
+            s.base
+        ))
+        .header(AUTHORIZATION, &auth)
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let pts = page_daily["data"].as_array().unwrap();
+    assert_eq!(pts.len(), 7);
+    assert_eq!(pts.last().unwrap()["pv"], 3);
+
+    // Batch site daily series.
+    let sites_daily = s
+        .client
+        .get(format!("{}/api/admin/stats/sites/daily?days=7", s.base))
+        .header(AUTHORIZATION, &auth)
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let series = sites_daily["data"].as_array().unwrap();
+    assert_eq!(series.len(), 1);
+    assert_eq!(series[0]["site_key"], "pages.test");
+    let pvs = series[0]["pv"].as_array().unwrap();
+    assert_eq!(pvs.len(), 7);
+    assert_eq!(pvs.last().unwrap(), 4);
+}
+
+#[tokio::test]
+async fn logs_filter_actions_and_info() {
+    let s = start().await;
+    let auth = format!("Bearer {TOKEN}");
+
+    // Trigger two different logged actions.
+    s.client
+        .post(format!("{}/api/admin/keys/create", s.base))
+        .header(AUTHORIZATION, &auth)
+        .json(&json!({ "site_key": "log.test" }))
+        .send()
+        .await
+        .unwrap();
+    s.client
+        .get(format!("{}/api/admin/export/csv", s.base))
+        .header(AUTHORIZATION, &auth)
+        .send()
+        .await
+        .unwrap();
+
+    // Distinct actions.
+    let actions = s
+        .client
+        .get(format!("{}/api/admin/logs/actions", s.base))
+        .header(AUTHORIZATION, &auth)
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let list: Vec<&str> = actions["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert!(list.contains(&"create_site"));
+    assert!(list.contains(&"export"));
+
+    // Filter by action & search.
+    let filtered = s
+        .client
+        .get(format!(
+            "{}/api/admin/logs?action=create_site&search=log.test",
+            s.base
+        ))
+        .header(AUTHORIZATION, &auth)
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(filtered["total"], 1);
+    assert_eq!(filtered["data"][0]["action"], "create_site");
+
+    // /info returns non-secret runtime info and never leaks secrets.
+    let info_resp = s
+        .client
+        .get(format!("{}/api/admin/info", s.base))
+        .header(AUTHORIZATION, &auth)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(!info_resp.contains(TOKEN));
+    assert!(!info_resp.contains("database_url"));
+    assert!(!info_resp.contains("redis_url"));
+    assert!(!info_resp.contains("admin_token"));
+    let info: Value = serde_json::from_str(&info_resp).unwrap();
+    assert_eq!(info["success"], true);
+    assert_eq!(info["data"]["name"], "busuanzi-rs");
+    assert!(info["data"]["uptime_secs"].is_u64());
+    assert!(info["data"]["stats_tz"].is_string());
+}

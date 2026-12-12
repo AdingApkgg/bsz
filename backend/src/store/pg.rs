@@ -8,6 +8,27 @@ pub const LAST_ROLLOVER: &str = "last_rollover_day";
 /// site_key, pv, uv, uv_base, allowed_origin, uv_hll
 pub type SiteRow = (String, i64, i64, i64, Option<String>, Option<Vec<u8>>);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SiteSort {
+    Pv,
+    Uv,
+    Pages,
+    Key,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageSort {
+    Pv,
+    Path,
+    Key,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortOrder {
+    Asc,
+    Desc,
+}
+
 pub struct SiteList {
     pub site_key: String,
     pub site_pv: i64,
@@ -28,15 +49,89 @@ pub async fn list_sites(
     cursor: i64,
     count: i64,
 ) -> Result<Vec<SiteList>, sqlx::Error> {
-    let rows: Vec<(String, i64, i64, i64, Option<String>)> = sqlx::query_as(
-        "SELECT s.site_key, s.pv, s.uv,
-                (SELECT count(*) FROM pages p WHERE p.site_key = s.site_key)::bigint, s.allowed_origin
-         FROM sites s ORDER BY s.pv DESC, s.site_key LIMIT $1 OFFSET $2",
-    )
-    .bind(count)
-    .bind(cursor)
-    .fetch_all(pool)
-    .await?;
+    list_sites_filtered(pool, None, SiteSort::Pv, SortOrder::Desc, cursor, count).await
+}
+
+pub async fn list_sites_filtered(
+    pool: &PgPool,
+    search: Option<&str>,
+    sort: SiteSort,
+    order: SortOrder,
+    cursor: i64,
+    count: i64,
+) -> Result<Vec<SiteList>, sqlx::Error> {
+    let sql: &'static str = match (sort, order) {
+        (SiteSort::Pv, SortOrder::Desc) => {
+            "SELECT s.site_key, s.pv, s.uv,
+                    (SELECT count(*) FROM pages p WHERE p.site_key = s.site_key)::bigint AS page_count,
+                    s.allowed_origin
+             FROM sites s
+             WHERE ($1::text IS NULL OR strpos(lower(s.site_key), lower($1)) > 0)
+             ORDER BY s.pv DESC, s.site_key ASC LIMIT $2 OFFSET $3"
+        }
+        (SiteSort::Pv, SortOrder::Asc) => {
+            "SELECT s.site_key, s.pv, s.uv,
+                    (SELECT count(*) FROM pages p WHERE p.site_key = s.site_key)::bigint AS page_count,
+                    s.allowed_origin
+             FROM sites s
+             WHERE ($1::text IS NULL OR strpos(lower(s.site_key), lower($1)) > 0)
+             ORDER BY s.pv ASC, s.site_key ASC LIMIT $2 OFFSET $3"
+        }
+        (SiteSort::Uv, SortOrder::Desc) => {
+            "SELECT s.site_key, s.pv, s.uv,
+                    (SELECT count(*) FROM pages p WHERE p.site_key = s.site_key)::bigint AS page_count,
+                    s.allowed_origin
+             FROM sites s
+             WHERE ($1::text IS NULL OR strpos(lower(s.site_key), lower($1)) > 0)
+             ORDER BY s.uv DESC, s.site_key ASC LIMIT $2 OFFSET $3"
+        }
+        (SiteSort::Uv, SortOrder::Asc) => {
+            "SELECT s.site_key, s.pv, s.uv,
+                    (SELECT count(*) FROM pages p WHERE p.site_key = s.site_key)::bigint AS page_count,
+                    s.allowed_origin
+             FROM sites s
+             WHERE ($1::text IS NULL OR strpos(lower(s.site_key), lower($1)) > 0)
+             ORDER BY s.uv ASC, s.site_key ASC LIMIT $2 OFFSET $3"
+        }
+        (SiteSort::Pages, SortOrder::Desc) => {
+            "SELECT s.site_key, s.pv, s.uv,
+                    (SELECT count(*) FROM pages p WHERE p.site_key = s.site_key)::bigint AS page_count,
+                    s.allowed_origin
+             FROM sites s
+             WHERE ($1::text IS NULL OR strpos(lower(s.site_key), lower($1)) > 0)
+             ORDER BY page_count DESC, s.site_key ASC LIMIT $2 OFFSET $3"
+        }
+        (SiteSort::Pages, SortOrder::Asc) => {
+            "SELECT s.site_key, s.pv, s.uv,
+                    (SELECT count(*) FROM pages p WHERE p.site_key = s.site_key)::bigint AS page_count,
+                    s.allowed_origin
+             FROM sites s
+             WHERE ($1::text IS NULL OR strpos(lower(s.site_key), lower($1)) > 0)
+             ORDER BY page_count ASC, s.site_key ASC LIMIT $2 OFFSET $3"
+        }
+        (SiteSort::Key, SortOrder::Desc) => {
+            "SELECT s.site_key, s.pv, s.uv,
+                    (SELECT count(*) FROM pages p WHERE p.site_key = s.site_key)::bigint AS page_count,
+                    s.allowed_origin
+             FROM sites s
+             WHERE ($1::text IS NULL OR strpos(lower(s.site_key), lower($1)) > 0)
+             ORDER BY s.site_key DESC LIMIT $2 OFFSET $3"
+        }
+        (SiteSort::Key, SortOrder::Asc) => {
+            "SELECT s.site_key, s.pv, s.uv,
+                    (SELECT count(*) FROM pages p WHERE p.site_key = s.site_key)::bigint AS page_count,
+                    s.allowed_origin
+             FROM sites s
+             WHERE ($1::text IS NULL OR strpos(lower(s.site_key), lower($1)) > 0)
+             ORDER BY s.site_key ASC LIMIT $2 OFFSET $3"
+        }
+    };
+    let rows: Vec<(String, i64, i64, i64, Option<String>)> = sqlx::query_as(sql)
+        .bind(search)
+        .bind(count)
+        .bind(cursor)
+        .fetch_all(pool)
+        .await?;
     Ok(rows
         .into_iter()
         .map(
@@ -52,9 +147,34 @@ pub async fn list_sites(
 }
 
 pub async fn count_sites(pool: &PgPool) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar("SELECT count(*) FROM sites")
-        .fetch_one(pool)
-        .await
+    count_sites_filtered(pool, None).await
+}
+
+pub async fn count_sites_filtered(pool: &PgPool, search: Option<&str>) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM sites s
+         WHERE ($1::text IS NULL OR strpos(lower(s.site_key), lower($1)) > 0)",
+    )
+    .bind(search)
+    .fetch_one(pool)
+    .await
+}
+
+pub async fn create_site(
+    pool: &PgPool,
+    site_key: &str,
+    allowed_origin: Option<&str>,
+) -> Result<bool, sqlx::Error> {
+    let res = sqlx::query(
+        "INSERT INTO sites (site_key, pv, uv, uv_base, allowed_origin)
+         VALUES ($1, 0, 0, 0, NULLIF($2, ''))
+         ON CONFLICT (site_key) DO NOTHING",
+    )
+    .bind(site_key)
+    .bind(allowed_origin.unwrap_or(""))
+    .execute(pool)
+    .await?;
+    Ok(res.rows_affected() > 0)
 }
 
 pub async fn list_pages(
@@ -63,15 +183,72 @@ pub async fn list_pages(
     cursor: i64,
     count: i64,
 ) -> Result<Vec<PageRow>, sqlx::Error> {
-    let rows: Vec<(String, String, String, i64)> = sqlx::query_as(
-        "SELECT site_key, page_key, path, pv FROM pages WHERE site_key = $1
-         ORDER BY pv DESC, page_key LIMIT $2 OFFSET $3",
+    list_pages_filtered(
+        pool,
+        site,
+        None,
+        PageSort::Pv,
+        SortOrder::Desc,
+        cursor,
+        count,
     )
-    .bind(site)
-    .bind(count)
-    .bind(cursor)
-    .fetch_all(pool)
-    .await?;
+    .await
+}
+
+pub async fn list_pages_filtered(
+    pool: &PgPool,
+    site_key: &str,
+    search: Option<&str>,
+    sort: PageSort,
+    order: SortOrder,
+    cursor: i64,
+    count: i64,
+) -> Result<Vec<PageRow>, sqlx::Error> {
+    let sql: &'static str = match (sort, order) {
+        (PageSort::Pv, SortOrder::Desc) => {
+            "SELECT site_key, page_key, path, pv FROM pages
+             WHERE site_key = $1
+               AND ($2::text IS NULL OR strpos(lower(path), lower($2)) > 0 OR strpos(lower(page_key), lower($2)) > 0)
+             ORDER BY pv DESC, page_key ASC LIMIT $3 OFFSET $4"
+        }
+        (PageSort::Pv, SortOrder::Asc) => {
+            "SELECT site_key, page_key, path, pv FROM pages
+             WHERE site_key = $1
+               AND ($2::text IS NULL OR strpos(lower(path), lower($2)) > 0 OR strpos(lower(page_key), lower($2)) > 0)
+             ORDER BY pv ASC, page_key ASC LIMIT $3 OFFSET $4"
+        }
+        (PageSort::Path, SortOrder::Desc) => {
+            "SELECT site_key, page_key, path, pv FROM pages
+             WHERE site_key = $1
+               AND ($2::text IS NULL OR strpos(lower(path), lower($2)) > 0 OR strpos(lower(page_key), lower($2)) > 0)
+             ORDER BY path DESC, page_key ASC LIMIT $3 OFFSET $4"
+        }
+        (PageSort::Path, SortOrder::Asc) => {
+            "SELECT site_key, page_key, path, pv FROM pages
+             WHERE site_key = $1
+               AND ($2::text IS NULL OR strpos(lower(path), lower($2)) > 0 OR strpos(lower(page_key), lower($2)) > 0)
+             ORDER BY path ASC, page_key ASC LIMIT $3 OFFSET $4"
+        }
+        (PageSort::Key, SortOrder::Desc) => {
+            "SELECT site_key, page_key, path, pv FROM pages
+             WHERE site_key = $1
+               AND ($2::text IS NULL OR strpos(lower(path), lower($2)) > 0 OR strpos(lower(page_key), lower($2)) > 0)
+             ORDER BY page_key DESC LIMIT $3 OFFSET $4"
+        }
+        (PageSort::Key, SortOrder::Asc) => {
+            "SELECT site_key, page_key, path, pv FROM pages
+             WHERE site_key = $1
+               AND ($2::text IS NULL OR strpos(lower(path), lower($2)) > 0 OR strpos(lower(page_key), lower($2)) > 0)
+             ORDER BY page_key ASC LIMIT $3 OFFSET $4"
+        }
+    };
+    let rows: Vec<(String, String, String, i64)> = sqlx::query_as(sql)
+        .bind(site_key)
+        .bind(search)
+        .bind(count)
+        .bind(cursor)
+        .fetch_all(pool)
+        .await?;
     Ok(rows
         .into_iter()
         .map(|(site_key, page_key, path, pv)| PageRow {
@@ -81,6 +258,22 @@ pub async fn list_pages(
             pv,
         })
         .collect())
+}
+
+pub async fn count_pages_filtered(
+    pool: &PgPool,
+    site_key: &str,
+    search: Option<&str>,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM pages
+         WHERE site_key = $1
+           AND ($2::text IS NULL OR strpos(lower(path), lower($2)) > 0 OR strpos(lower(page_key), lower($2)) > 0)",
+    )
+    .bind(site_key)
+    .bind(search)
+    .fetch_one(pool)
+    .await
 }
 
 pub async fn count_pages(pool: &PgPool, site: Option<&str>) -> Result<i64, sqlx::Error> {
@@ -140,21 +333,118 @@ pub async fn daily_site(
     .await
 }
 
+/// day, pv
+pub async fn daily_page(
+    pool: &PgPool,
+    page_key: &str,
+    since: NaiveDate,
+) -> Result<Vec<(NaiveDate, i64)>, sqlx::Error> {
+    sqlx::query_as("SELECT day, pv FROM page_daily WHERE page_key = $1 AND day >= $2 ORDER BY day")
+        .bind(page_key)
+        .bind(since)
+        .fetch_all(pool)
+        .await
+}
+
+/// site_key, day (None when a top site has no daily rows in range), pv
+pub async fn top_sites_daily(
+    pool: &PgPool,
+    since: NaiveDate,
+    limit: i64,
+) -> Result<Vec<(String, Option<NaiveDate>, i64)>, sqlx::Error> {
+    sqlx::query_as(
+        "WITH top AS (
+             SELECT site_key, pv FROM sites ORDER BY pv DESC, site_key ASC LIMIT $2
+         )
+         SELECT t.site_key, d.day, COALESCE(d.pv, 0)::bigint
+         FROM top t
+         LEFT JOIN site_daily d ON d.site_key = t.site_key AND d.day >= $1
+         ORDER BY t.pv DESC, t.site_key ASC, d.day ASC",
+    )
+    .bind(since)
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+}
+
 /// id, ts, action, detail, ip
 pub type LogRow = (i64, DateTime<Utc>, String, String, String);
 
 pub async fn logs(pool: &PgPool, page: i64, size: i64) -> Result<(Vec<LogRow>, i64), sqlx::Error> {
-    let total = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM operation_logs")
-        .fetch_one(pool)
-        .await?;
-    let rows = sqlx::query_as::<_, LogRow>(
-        "SELECT id, ts, action, detail, ip FROM operation_logs ORDER BY id DESC LIMIT $1 OFFSET $2",
+    let (total, rows) = logs_filtered(pool, page, size, None, None).await?;
+    Ok((rows, total))
+}
+
+pub async fn logs_filtered(
+    pool: &PgPool,
+    page: i64,
+    size: i64,
+    action: Option<&str>,
+    search: Option<&str>,
+) -> Result<(i64, Vec<LogRow>), sqlx::Error> {
+    let offset = (page - 1).max(0) * size;
+    let total: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM operation_logs
+         WHERE ($1::text IS NULL OR action = $1)
+           AND ($2::text IS NULL
+                OR strpos(lower(detail), lower($2)) > 0
+                OR strpos(lower(ip), lower($2)) > 0
+                OR strpos(lower(action), lower($2)) > 0)",
     )
+    .bind(action)
+    .bind(search)
+    .fetch_one(pool)
+    .await?;
+    let rows = sqlx::query_as::<_, LogRow>(
+        "SELECT id, ts, action, detail, ip FROM operation_logs
+         WHERE ($1::text IS NULL OR action = $1)
+           AND ($2::text IS NULL
+                OR strpos(lower(detail), lower($2)) > 0
+                OR strpos(lower(ip), lower($2)) > 0
+                OR strpos(lower(action), lower($2)) > 0)
+         ORDER BY id DESC LIMIT $3 OFFSET $4",
+    )
+    .bind(action)
+    .bind(search)
     .bind(size)
-    .bind((page - 1).max(0) * size)
+    .bind(offset)
     .fetch_all(pool)
     .await?;
-    Ok((rows, total))
+    Ok((total, rows))
+}
+
+pub async fn log_actions(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT DISTINCT action FROM operation_logs ORDER BY action")
+        .fetch_all(pool)
+        .await
+}
+
+/// site_key, pv, uv, page_count, allowed_origin, created_at
+pub type CsvSiteRow = (String, i64, i64, i64, Option<String>, DateTime<Utc>);
+
+pub async fn list_all_sites_for_csv(pool: &PgPool) -> Result<Vec<CsvSiteRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT s.site_key, s.pv, s.uv,
+                (SELECT count(*) FROM pages p WHERE p.site_key = s.site_key)::bigint AS page_count,
+                s.allowed_origin, s.created_at
+         FROM sites s
+         ORDER BY s.pv DESC, s.site_key ASC",
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// page_key, path, pv
+pub async fn list_site_pages_for_csv(
+    pool: &PgPool,
+    site_key: &str,
+) -> Result<Vec<(String, String, i64)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT page_key, path, pv FROM pages WHERE site_key = $1 ORDER BY pv DESC, page_key ASC",
+    )
+    .bind(site_key)
+    .fetch_all(pool)
+    .await
 }
 
 pub async fn insert_log(
@@ -383,7 +673,9 @@ pub async fn all_page_keys(pool: &PgPool) -> Result<Vec<(String, String)>, sqlx:
 }
 
 pub async fn site_page_keys(pool: &PgPool, site: &str) -> Result<Vec<String>, sqlx::Error> {
-    sqlx::query_scalar("SELECT page_key FROM pages WHERE site_key = $1")
+    // Ordered on purpose: without it the planner may pick a bitmap scan whose row order
+    // depends on dead tuple versions (i.e. on physical heap layout), not on page_key.
+    sqlx::query_scalar("SELECT page_key FROM pages WHERE site_key = $1 ORDER BY page_key")
         .bind(site)
         .fetch_all(pool)
         .await

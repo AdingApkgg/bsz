@@ -43,6 +43,12 @@ impl OriginCache {
         value
     }
 
+    pub fn set(&self, site: &str, value: Option<String>) {
+        if let Ok(mut map) = self.entries.lock() {
+            map.insert(site.to_string(), (value, Instant::now()));
+        }
+    }
+
     pub fn invalidate(&self, site: &str) {
         if let Ok(mut map) = self.entries.lock() {
             map.remove(site);
