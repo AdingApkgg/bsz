@@ -51,7 +51,7 @@ export const dict = {
     "overview.pages": "页面",
     "overview.total_pv": "总 PV",
     "overview.total_uv": "总 UV",
-    "overview.top_sites": "Top 站点",
+    "overview.top_sites": "站点 PV 排行",
     "overview.pv_share": "PV 分布",
     "overview.recent_activity": "最近活动",
     "overview.no_activity": "暂无日志",
