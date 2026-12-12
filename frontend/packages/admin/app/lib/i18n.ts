@@ -9,6 +9,10 @@
 // render tree (api helpers, event handlers).
 
 import { useCallback, useSyncExternalStore } from "react";
+import { logsStrings } from "./strings/logs";
+import { overviewStrings } from "./strings/overview";
+import { siteStrings } from "./strings/site";
+import { sitesStrings } from "./strings/sites";
 
 export const dict = {
   zh: {
@@ -225,6 +229,31 @@ export const dict = {
     "log.action.batch_delete_pages": "批量删除页面",
     "log.action.set_origin": "来源限制",
     "log.action.sync_upload": "上传 Sitemap",
+    "log.action.create_site": "新建站点",
+
+    // refresh interval & shared actions
+    "top.refresh_interval": "刷新间隔",
+    "top.refresh_sec": "每 {{n}} 秒",
+    "top.refresh_min": "每 {{n}} 分钟",
+    "common.page_size": "每页 {{n}} 条",
+    "common.export_csv": "导出 CSV",
+
+    // settings: system status & csv
+    "settings.export_csv": "导出站点 CSV",
+    "settings.system_title": "运行状态",
+    "settings.system_hint": "当前连接后端的非敏感运行参数。",
+    "settings.system_version": "后端版本",
+    "settings.system_uptime": "已运行",
+    "settings.system_tz": "统计时区",
+    "settings.system_flush": "落盘间隔",
+    "settings.system_reconcile": "对账间隔",
+    "settings.system_rate_limit": "接口限流",
+    "settings.system_rate_limit_value": "{{n}} 次 / 10 秒",
+    "settings.system_max_body": "最大请求体",
+    "settings.system_log_retention": "日志保留",
+    "settings.system_log_retention_value": "{{n}} 天",
+    "settings.system_redis_prefix": "Redis 前缀",
+    "settings.system_error": "无法读取后端运行信息",
 
     // command palette
     "cmd.title": "命令",
@@ -237,6 +266,12 @@ export const dict = {
     "cmd.toggle_theme": "切换主题",
     "cmd.toggle_lang": "切换语言",
     "cmd.export": "导出数据快照",
+    "cmd.export_csv": "导出站点 CSV",
+
+    ...overviewStrings.zh,
+    ...sitesStrings.zh,
+    ...siteStrings.zh,
+    ...logsStrings.zh,
   },
   en: {
     "nav.overview": "Overview",
@@ -443,6 +478,29 @@ export const dict = {
     "log.action.batch_delete_pages": "Batch delete pages",
     "log.action.set_origin": "Allowed origin",
     "log.action.sync_upload": "Sitemap upload",
+    "log.action.create_site": "Create site",
+
+    "top.refresh_interval": "Refresh interval",
+    "top.refresh_sec": "Every {{n}}s",
+    "top.refresh_min": "Every {{n}}m",
+    "common.page_size": "{{n}} / page",
+    "common.export_csv": "Export CSV",
+
+    "settings.export_csv": "Export sites CSV",
+    "settings.system_title": "Server status",
+    "settings.system_hint": "Non-secret runtime parameters reported by the connected backend.",
+    "settings.system_version": "Backend version",
+    "settings.system_uptime": "Uptime",
+    "settings.system_tz": "Stats timezone",
+    "settings.system_flush": "Flush interval",
+    "settings.system_reconcile": "Reconcile interval",
+    "settings.system_rate_limit": "Rate limit",
+    "settings.system_rate_limit_value": "{{n}} req / 10s",
+    "settings.system_max_body": "Max body size",
+    "settings.system_log_retention": "Log retention",
+    "settings.system_log_retention_value": "{{n}} days",
+    "settings.system_redis_prefix": "Redis prefix",
+    "settings.system_error": "Could not load server status",
 
     "cmd.title": "Commands",
     "cmd.placeholder": "Type a command or search sites…",
@@ -454,6 +512,12 @@ export const dict = {
     "cmd.toggle_theme": "Toggle theme",
     "cmd.toggle_lang": "Toggle language",
     "cmd.export": "Export snapshot",
+    "cmd.export_csv": "Export sites CSV",
+
+    ...overviewStrings.en,
+    ...sitesStrings.en,
+    ...siteStrings.en,
+    ...logsStrings.en,
   },
   ja: {
     "nav.overview": "概要",
@@ -659,6 +723,29 @@ export const dict = {
     "log.action.batch_delete_pages": "ページを一括削除",
     "log.action.set_origin": "許可オリジン",
     "log.action.sync_upload": "Sitemap アップロード",
+    "log.action.create_site": "サイトを作成",
+
+    "top.refresh_interval": "更新間隔",
+    "top.refresh_sec": "{{n}} 秒ごと",
+    "top.refresh_min": "{{n}} 分ごと",
+    "common.page_size": "{{n}} 件/頁",
+    "common.export_csv": "CSV エクスポート",
+
+    "settings.export_csv": "サイト CSV を出力",
+    "settings.system_title": "サーバー状態",
+    "settings.system_hint": "接続中バックエンドの非機密ランタイム設定です。",
+    "settings.system_version": "バックエンド版",
+    "settings.system_uptime": "稼働時間",
+    "settings.system_tz": "集計タイムゾーン",
+    "settings.system_flush": "フラッシュ間隔",
+    "settings.system_reconcile": "整合チェック間隔",
+    "settings.system_rate_limit": "レート制限",
+    "settings.system_rate_limit_value": "{{n}} 回 / 10 秒",
+    "settings.system_max_body": "最大リクエストサイズ",
+    "settings.system_log_retention": "ログ保持期間",
+    "settings.system_log_retention_value": "{{n}} 日",
+    "settings.system_redis_prefix": "Redis プレフィックス",
+    "settings.system_error": "サーバー状態を読み込めませんでした",
 
     "cmd.title": "コマンド",
     "cmd.placeholder": "コマンドを入力またはサイトを検索…",
@@ -670,10 +757,22 @@ export const dict = {
     "cmd.toggle_theme": "テーマを切り替え",
     "cmd.toggle_lang": "言語を切り替え",
     "cmd.export": "スナップショットをエクスポート",
+    "cmd.export_csv": "サイト CSV をエクスポート",
+
+    ...overviewStrings.ja,
+    ...sitesStrings.ja,
+    ...siteStrings.ja,
+    ...logsStrings.ja,
   },
 } as const;
 export type Locale = keyof typeof dict;
 export type DictKey = keyof (typeof dict)["zh"];
+
+// Compile-time guard: en and ja must cover every key in zh.
+type _CheckEn = (typeof dict)["en"] extends Record<DictKey, string> ? true : never;
+type _CheckJa = (typeof dict)["ja"] extends Record<DictKey, string> ? true : never;
+const _parity: [_CheckEn, _CheckJa] = [true, true];
+void _parity;
 
 export const LOCALE_LIST: readonly Locale[] = ["zh", "en", "ja"] as const;
 

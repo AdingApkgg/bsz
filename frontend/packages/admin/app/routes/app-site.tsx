@@ -2,19 +2,43 @@ import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Empty } from "@cloudflare/kumo/components/empty";
 import { Input } from "@cloudflare/kumo/components/input";
+import { InputGroup } from "@cloudflare/kumo/components/input-group";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { LayerDialog } from "@cloudflare/kumo/components/layer-dialog";
 import { SkeletonLine } from "@cloudflare/kumo/components/loader";
+import { Select } from "@cloudflare/kumo/components/select";
 import { Table } from "@cloudflare/kumo/components/table";
 import { Text } from "@cloudflare/kumo/components/text";
 import { useKumoToastManager } from "@cloudflare/kumo/components/toast";
+import { Toolbar } from "@cloudflare/kumo/components/toolbar";
+import {
+  ChartLineIcon,
+  FileCsvIcon,
+  MagnifyingGlassIcon,
+  TableIcon,
+  TrendUpIcon,
+  XIcon,
+} from "@phosphor-icons/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type MetaArgs, type MetaDescriptor, useNavigate, useParams } from "react-router";
 import { PageHeader } from "~/components/app-shell/PageHeader";
 import { DailyTrendChart } from "~/components/charts/DailyTrendChart";
 import { DeleteResource } from "~/components/kumo/delete-resource/delete-resource";
+import { EmbedSnippetCard } from "~/components/site/EmbedSnippetCard";
+import { PageTrendDialog } from "~/components/site/PageTrendDialog";
 import { TablePager } from "~/components/ui/TablePager";
-import { api, type DailyPoint, type PageInfo, type SiteKey } from "~/lib/api";
+import {
+  api,
+  batchDeletePages,
+  type DailyPoint,
+  downloadCsv,
+  listPages,
+  listSites,
+  type PageInfo,
+  type PageSort,
+  type SiteKey,
+  type SortOrder,
+} from "~/lib/api";
 import { PAGES_PAGE_SIZE } from "~/lib/config";
 import { useActiveConnection } from "~/lib/connections";
 import { useT } from "~/lib/i18n";
@@ -22,26 +46,38 @@ import { refreshNow, useAutoRefresh } from "~/lib/refresh";
 import { offerUndo } from "~/lib/undo";
 
 type FieldKind = "site_pv" | "site_uv";
+type PageSortPreset = "pv:desc" | "pv:asc" | "path:asc" | "path:desc";
+type TrendView = "chart" | "table";
 
-type Loaded = { site: SiteKey | null; pages: PageInfo[]; done: boolean; error: string | null };
+type SiteLoaded = { site: SiteKey | null; done: boolean; error: string | null };
+type PagesLoaded = { rows: PageInfo[]; total: number; done: boolean; error: string | null };
 
-/** The page being edited is kept after closing so the dialog does not blank out mid-animation. */
+/** Keep closed dialog target around so the closing animation does not blank out. */
 type PageEdit = { page: PageInfo | null; open: boolean };
+type PageTrendState = { page: PageInfo | null; open: boolean };
 
-const LOADING: Loaded = { site: null, pages: [], done: false, error: null };
-const NOT_LOADED: Loaded = { site: null, pages: [], done: true, error: null };
+const SITE_LOADING: SiteLoaded = { site: null, done: false, error: null };
+const SITE_EMPTY: SiteLoaded = { site: null, done: true, error: null };
+const PAGES_LOADING: PagesLoaded = { rows: [], total: 0, done: false, error: null };
+const PAGES_EMPTY: PagesLoaded = { rows: [], total: 0, done: true, error: null };
 const EDIT_CLOSED: PageEdit = { page: null, open: false };
-
-/** Most rows `/keys` and `/pages` return per request. */
-const ROW_PAGE = 500;
-/** Upper bound of the key scan in `fetchSiteRow`. */
-const MAX_KEY_PAGES = 40;
+const TREND_CLOSED: PageTrendState = { page: null, open: false };
 
 const PAGE_EDIT_FORM = "site-page-edit-form";
 const RENAME_FORM = "site-rename-form";
 const MERGE_FORM = "site-merge-form";
 const RANGE_OPTIONS = [7, 30, 90] as const;
 type DayRange = (typeof RANGE_OPTIONS)[number];
+const PAGE_SIZES = [30, 50, 100] as const;
+const BATCH_LIST_LIMIT = 8;
+const PAGE_COLUMNS = 4;
+
+const PAGE_SORT_ITEMS: Record<PageSortPreset, string> = {
+  "pv:desc": "PV ↓",
+  "pv:asc": "PV ↑",
+  "path:asc": "A → Z",
+  "path:desc": "Z → A",
+};
 
 function errorMessage(e: unknown, fallback: string): string {
   return e instanceof Error && e.message ? e.message : fallback;
@@ -55,28 +91,22 @@ function parseCount(raw: string): number | null {
   return Number.isSafeInteger(n) ? n : null;
 }
 
-function fetchPages(siteKey: string): Promise<PageInfo[]> {
-  return api
-    .get<PageInfo[]>(`/pages?site_key=${encodeURIComponent(siteKey)}&count=${ROW_PAGE}`)
-    .then((r) => r.data ?? []);
+function formatDeltaPct(
+  current: number,
+  previous: number,
+): { text: string; tone: "up" | "down" | "flat" } | null {
+  if (previous <= 0) return null;
+  const pct = ((current - previous) / previous) * 100;
+  const rounded = Math.abs(pct) >= 100 ? Math.round(pct) : Number(pct.toFixed(1));
+  if (rounded > 0) return { text: `+${rounded}%`, tone: "up" };
+  if (rounded < 0) return { text: `${rounded}%`, tone: "down" };
+  return { text: "0%", tone: "flat" };
 }
 
-/**
- * The admin API has no single-site read, so the site's PV/UV row is looked up
- * in the key list. That list comes back in hash-map order (not sorted), so the
- * key set is paged through `cursor` until the row is found or a short page ends
- * the scan (order is stable while nothing writes, so a scan cannot skip a row).
- */
 async function fetchSiteRow(siteKey: string): Promise<SiteKey | null> {
-  for (let page = 0; page < MAX_KEY_PAGES; page++) {
-    const cursor = page * ROW_PAGE;
-    const r = await api.get<SiteKey[]>(`/keys?count=${ROW_PAGE}&cursor=${cursor}`);
-    const rows = r.data ?? [];
-    const hit = rows.find((row) => row.site_key === siteKey);
-    if (hit) return hit;
-    if (rows.length < ROW_PAGE) return null;
-  }
-  return null;
+  const r = await listSites({ search: siteKey, count: 50 });
+  const rows = r.data ?? [];
+  return rows.find((row) => row.site_key === siteKey) ?? null;
 }
 
 export function meta({ params }: MetaArgs): MetaDescriptor[] {
@@ -97,26 +127,44 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
   const token = conn?.token;
   const { tick } = useAutoRefresh();
 
-  const [loaded, setLoaded] = useState<Loaded>(LOADING);
+  const [siteLoaded, setSiteLoaded] = useState<SiteLoaded>(SITE_LOADING);
+  const [pagesLoaded, setPagesLoaded] = useState<PagesLoaded>(PAGES_LOADING);
+  const [csvBusy, setCsvBusy] = useState(false);
 
   // Inline PV / UV edits. A `null` draft means "show the stored value".
   const [pvDraft, setPvDraft] = useState<string | null>(null);
   const [uvDraft, setUvDraft] = useState<string | null>(null);
   const [savingField, setSavingField] = useState<FieldKind | null>(null);
 
+  // Daily trend
   const [days, setDays] = useState<DayRange>(30);
-  const [daily, setDaily] = useState<DailyPoint[] | null>(null);
+  const [trendView, setTrendView] = useState<TrendView>("chart");
+  const [dailyAll, setDailyAll] = useState<DailyPoint[] | null>(null);
 
+  // Allowed origin
   const [originDraft, setOriginDraft] = useState<string | null>(null);
   const [originBusy, setOriginBusy] = useState(false);
 
+  // Pages table controls (server-side)
+  const [pageSearchDraft, setPageSearchDraft] = useState("");
+  const [pageSearch, setPageSearch] = useState("");
+  const [pageSortPreset, setPageSortPreset] = useState<PageSortPreset>("pv:desc");
+  const [pageSize, setPageSize] = useState<number>(PAGES_PAGE_SIZE);
   const [pagesPage, setPagesPage] = useState(1);
+  const [selectedPages, setSelectedPages] = useState<string[]>([]);
+  const [batchPages, setBatchPages] = useState<string[]>([]);
+  const [confirmBatchPages, setConfirmBatchPages] = useState(false);
+  const [batchPagesBusy, setBatchPagesBusy] = useState(false);
+
+  // Single-page actions
   const [deletingPage, setDeletingPage] = useState<string | null>(null);
   const [pageEdit, setPageEdit] = useState<PageEdit>(EDIT_CLOSED);
   const [pageEditPv, setPageEditPv] = useState("0");
   const [pageEditError, setPageEditError] = useState<string | null>(null);
   const [pageEditBusy, setPageEditBusy] = useState(false);
+  const [pageTrend, setPageTrend] = useState<PageTrendState>(TREND_CLOSED);
 
+  // Site danger-zone dialogs
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameBusy, setRenameBusy] = useState(false);
   const [newKey, setNewKey] = useState("");
@@ -127,44 +175,66 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  // Only one dialog is open at a time, so the three text fields can share a ref.
   const firstFieldRef = useRef<HTMLInputElement>(null);
   const formOpen = pageEdit.open || renameOpen || mergeOpen;
 
+  // Debounce pages search input
   useEffect(() => {
+    const trimmed = pageSearchDraft.trim();
+    if (trimmed === pageSearch) return;
+    const id = window.setTimeout(() => {
+      setPageSearch(trimmed);
+      setPagesPage(1);
+    }, 250);
+    return () => window.clearTimeout(id);
+  }, [pageSearchDraft, pageSearch]);
+
+  // Clear page selection when query/sort/page/size changes
+  useEffect(() => {
+    void pageSearch;
+    void pageSortPreset;
+    void pageSize;
+    void pagesPage;
+    setSelectedPages([]);
+  }, [pageSearch, pageSortPreset, pageSize, pagesPage]);
+
+  // Fetch daily trend (2x window for period-over-period comparison)
+  useEffect(() => {
+    void tick;
     if (!token) {
-      setDaily([]);
+      setDailyAll([]);
       return;
     }
     let cancelled = false;
     api
-      .get<DailyPoint[]>(`/sites/${encodeURIComponent(siteKey)}/daily?days=${days}`)
+      .get<DailyPoint[]>(`/sites/${encodeURIComponent(siteKey)}/daily?days=${days * 2}`)
       .then((r) => {
-        if (!cancelled) setDaily(r.data ?? []);
+        if (!cancelled) setDailyAll(r.data ?? []);
       })
       .catch(() => {
-        if (!cancelled) setDaily([]);
+        if (!cancelled) setDailyAll([]);
       });
     return () => {
       cancelled = true;
     };
   }, [siteKey, token, days, tick]);
 
+  // Fetch site summary row
   useEffect(() => {
+    void tick;
     if (!token) {
-      setLoaded(NOT_LOADED);
+      setSiteLoaded(SITE_EMPTY);
       return;
     }
     let cancelled = false;
-    Promise.all([fetchPages(siteKey), fetchSiteRow(siteKey)])
-      .then(([pages, site]) => {
-        if (!cancelled) setLoaded({ site, pages, done: true, error: null });
+    fetchSiteRow(siteKey)
+      .then((site) => {
+        if (!cancelled) setSiteLoaded({ site, done: true, error: null });
       })
       .catch((e: unknown) => {
         if (!cancelled) {
-          setLoaded((cur) => ({
+          setSiteLoaded((cur) => ({
             site: cur.site,
-            pages: cur.pages,
             done: true,
             error: errorMessage(e, t("common.error")),
           }));
@@ -173,32 +243,125 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
     return () => {
       cancelled = true;
     };
-  }, [siteKey, token, tick]);
+  }, [siteKey, token, tick, t]);
+
+  // Fetch server-paginated pages
+  const [pageSort, pageOrder] = pageSortPreset.split(":") as [PageSort, SortOrder];
+
+  useEffect(() => {
+    void tick;
+    if (!token) {
+      setPagesLoaded(PAGES_EMPTY);
+      return;
+    }
+    let cancelled = false;
+    listPages({
+      site_key: siteKey,
+      search: pageSearch || undefined,
+      sort: pageSort,
+      order: pageOrder,
+      cursor: (pagesPage - 1) * pageSize,
+      count: pageSize,
+    })
+      .then((r) => {
+        if (!cancelled) {
+          setPagesLoaded({
+            rows: r.data ?? [],
+            total: r.total ?? r.data?.length ?? 0,
+            done: true,
+            error: null,
+          });
+        }
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) {
+          setPagesLoaded((cur) => ({
+            rows: cur.rows,
+            total: cur.total,
+            done: true,
+            error: errorMessage(e, t("common.error")),
+          }));
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [siteKey, token, tick, pageSearch, pageSort, pageOrder, pagesPage, pageSize, t]);
 
   useEffect(() => {
     if (!formOpen) return;
-    // The field is portalled in when the dialog opens; focus it once it exists.
     const id = window.setTimeout(() => firstFieldRef.current?.select(), 80);
     return () => window.clearTimeout(id);
   }, [formOpen]);
 
-  const site = loaded.site;
-  const pages = loaded.pages;
-  /** The site has no row: deleted or renamed, possibly in another tab. */
-  const missing = loaded.done && !loaded.error && !site;
+  const site = siteLoaded.site;
+  const pages = pagesLoaded.rows;
+  const missing = siteLoaded.done && !siteLoaded.error && !site;
 
-  const totalPages = Math.max(1, Math.ceil(pages.length / PAGES_PAGE_SIZE));
-  const currentPage = Math.min(pagesPage, totalPages);
-  const paged = pages.slice((currentPage - 1) * PAGES_PAGE_SIZE, currentPage * PAGES_PAGE_SIZE);
-  const pagesPv = useMemo(() => pages.reduce((sum, p) => sum + (p.pv || 0), 0), [pages]);
+  const totalPagesCount = Math.max(1, Math.ceil(pagesLoaded.total / pageSize));
+  useEffect(() => {
+    if (pagesLoaded.done && pagesPage > totalPagesCount) {
+      setPagesPage(totalPagesCount);
+    }
+  }, [pagesLoaded.done, pagesPage, totalPagesCount]);
+
+  // Compute current vs previous window stats
+  const period = useMemo(() => {
+    if (dailyAll === null) return null;
+    const split = Math.max(0, dailyAll.length - days);
+    const previous = dailyAll.slice(0, split);
+    const current = dailyAll.slice(split);
+    const curPv = current.reduce((s, p) => s + p.pv, 0);
+    const curUv = current.reduce((s, p) => s + p.uv, 0);
+    const prevPv = previous.reduce((s, p) => s + p.pv, 0);
+    const prevUv = previous.reduce((s, p) => s + p.uv, 0);
+    const avgPv = current.length > 0 ? Math.round(curPv / current.length) : 0;
+    return {
+      current,
+      curPv,
+      curUv,
+      avgPv,
+      pvDelta: formatDeltaPct(curPv, prevPv),
+      uvDelta: formatDeltaPct(curUv, prevUv),
+    };
+  }, [dailyAll, days]);
+
+  const tableDays = useMemo(() => (period ? [...period.current].reverse() : []), [period]);
 
   const pvValue = pvDraft ?? String(site?.site_pv ?? 0);
   const uvValue = uvDraft ?? String(site?.site_uv ?? 0);
   const storedOrigin = site?.allowed_origin ?? "";
   const originValue = originDraft ?? storedOrigin;
+  const sitePageCount = site?.page_count ?? pagesLoaded.total;
+
+  const pageKeys = pages.map((p) => p.page_key);
+  const selectedKeys = useMemo(() => {
+    if (selectedPages.length === 0) return selectedPages;
+    const known = new Set(pageKeys);
+    return selectedPages.filter((k) => known.has(k));
+  }, [pageKeys, selectedPages]);
+
+  const allPagesSelected = pageKeys.length > 0 && pageKeys.every((k) => selectedKeys.includes(k));
+  const somePagesSelected = !allPagesSelected && pageKeys.some((k) => selectedKeys.includes(k));
+
+  const sizeItems = useMemo(() => {
+    const items: Record<string, string> = {};
+    for (const n of PAGE_SIZES) items[String(n)] = t("common.page_size", { n });
+    return items;
+  }, [t]);
+
+  function togglePageSelect(key: string) {
+    setSelectedPages((cur) => (cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key]));
+  }
+
+  function toggleAllPages() {
+    setSelectedPages((cur) =>
+      allPagesSelected ? cur.filter((k) => !pageKeys.includes(k)) : [...new Set([...cur, ...pageKeys])],
+    );
+  }
 
   function setSiteValue(kind: FieldKind, value: number) {
-    setLoaded((cur) => {
+    setSiteLoaded((cur) => {
       if (!cur.site) return cur;
       const next = kind === "site_pv" ? { ...cur.site, site_pv: value } : { ...cur.site, site_uv: value };
       return { ...cur, site: next };
@@ -206,19 +369,10 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
   }
 
   function setPagePv(pageKey: string, pv: number) {
-    setLoaded((cur) => ({
+    setPagesLoaded((cur) => ({
       ...cur,
-      pages: cur.pages.map((p) => (p.page_key === pageKey ? { ...p, pv } : p)),
+      rows: cur.rows.map((p) => (p.page_key === pageKey ? { ...p, pv } : p)),
     }));
-  }
-
-  /** Puts a deleted page back, in the API's PV-descending order. */
-  function restorePage(page: PageInfo) {
-    setLoaded((cur) =>
-      cur.pages.some((p) => p.page_key === page.page_key)
-        ? cur
-        : { ...cur, pages: [...cur.pages, page].sort((a, b) => (b.pv || 0) - (a.pv || 0)) },
-    );
   }
 
   function clearDrafts() {
@@ -255,7 +409,6 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
           toast.add({ title: errorMessage(e, t("common.undo")), variant: "error" });
         }
       });
-      // Editing a site that had no row creates it: pick the new row up.
       if (!site) refreshNow();
     } catch (e) {
       clearDrafts();
@@ -280,7 +433,6 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
       return;
     }
     setPageEditError(null);
-    // The list may have refreshed while the dialog was open: undo against the newest known value.
     const old = pages.find((p) => p.page_key === target.page_key)?.pv ?? target.pv ?? 0;
     setPageEditBusy(true);
     try {
@@ -307,7 +459,7 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
     }
   }
 
-  /** Deletes a page right away; the undo toast restores its PV (the update endpoint upserts). */
+  /** Deletes a single page; the undo toast restores its PV (update upserts). */
   async function deletePage(page: PageInfo) {
     if (deletingPage) return;
     const old = page.pv ?? 0;
@@ -316,13 +468,17 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
       const query = `site_key=${encodeURIComponent(siteKey)}&page_key=${encodeURIComponent(page.page_key)}`;
       const r = await api.delete(`/keys?${query}`);
       if (!r.success) throw new Error(r.message ?? t("common.delete_failed"));
-      setLoaded((cur) => ({ ...cur, pages: cur.pages.filter((p) => p.page_key !== page.page_key) }));
+      setPagesLoaded((cur) => ({
+        ...cur,
+        rows: cur.rows.filter((p) => p.page_key !== page.page_key),
+        total: Math.max(0, cur.total - 1),
+      }));
       offerUndo(`${page.path}: ${old.toLocaleString()} → 0`, async () => {
         try {
           const u = await api.post("/pages/update", { page_key: page.page_key, pv: old });
           if (!u.success) throw new Error(u.message ?? t("common.undo"));
-          restorePage(page);
           toast.add({ title: t("common.undo"), variant: "success" });
+          refreshNow();
         } catch (e) {
           toast.add({ title: errorMessage(e, t("common.undo")), variant: "error" });
         }
@@ -331,6 +487,35 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
       toast.add({ title: errorMessage(e, t("common.delete_failed")), variant: "error" });
     } finally {
       setDeletingPage(null);
+    }
+  }
+
+  async function deleteSelectedPages() {
+    if (batchPagesBusy || batchPages.length === 0) return;
+    setBatchPagesBusy(true);
+    try {
+      const r = await batchDeletePages(batchPages);
+      if (!r.success) throw new Error(r.message ?? t("common.delete_failed"));
+      toast.add({ title: r.message ?? t("common.success"), variant: "success" });
+      setConfirmBatchPages(false);
+      setSelectedPages((cur) => cur.filter((k) => !batchPages.includes(k)));
+      refreshNow();
+    } catch (e) {
+      toast.add({ title: errorMessage(e, t("common.delete_failed")), variant: "error" });
+    } finally {
+      setBatchPagesBusy(false);
+    }
+  }
+
+  async function handleExportCsv() {
+    if (!token || csvBusy) return;
+    setCsvBusy(true);
+    try {
+      await downloadCsv(siteKey);
+    } catch (e) {
+      toast.add({ title: errorMessage(e, t("common.error")), variant: "error" });
+    } finally {
+      setCsvBusy(false);
     }
   }
 
@@ -347,7 +532,6 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
       if (!r.success) throw new Error(r.message ?? t("common.rename_failed"));
       toast.add({ title: r.message ?? t("common.success"), variant: "success" });
       setRenameOpen(false);
-      // The old URL is gone: do not leave it in the history stack.
       navigate(`/app/sites/${encodeURIComponent(target)}`, { replace: true });
     } catch (e) {
       toast.add({ title: errorMessage(e, t("common.rename_failed")), variant: "error" });
@@ -384,7 +568,7 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
     try {
       const r = await api.post("/keys/origin", { site_key: siteKey, origin: trimmed });
       if (!r.success) throw new Error(r.message ?? t("common.save_failed"));
-      setLoaded((cur) =>
+      setSiteLoaded((cur) =>
         cur.site ? { ...cur, site: { ...cur.site, allowed_origin: trimmed || null } } : cur,
       );
       setOriginDraft(null);
@@ -416,6 +600,19 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
     }
   }
 
+  function DeltaSpan({ delta }: { delta: ReturnType<typeof formatDeltaPct> }) {
+    if (!delta) return null;
+    const color =
+      delta.tone === "up"
+        ? "text-kumo-success"
+        : delta.tone === "down"
+          ? "text-kumo-danger"
+          : "text-kumo-subtle";
+    return (
+      <span className={`font-medium tabular ${color}`}>{t("site.delta_vs_prev", { delta: delta.text })}</span>
+    );
+  }
+
   return (
     <div className="page flex flex-col gap-6">
       <PageHeader
@@ -428,13 +625,26 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
             </>
           )
         }
+        actions={
+          token && !missing ? (
+            <Button
+              variant="outline"
+              size="sm"
+              icon={<FileCsvIcon />}
+              loading={csvBusy}
+              onClick={() => void handleExportCsv()}
+            >
+              {t("common.export_csv")}
+            </Button>
+          ) : undefined
+        }
       />
 
-      {loaded.error && (
+      {siteLoaded.error && (
         <Banner
           variant="error"
           title={t("common.error")}
-          description={loaded.error}
+          description={siteLoaded.error}
           action={
             <Button variant="secondary" size="sm" onClick={refreshNow}>
               {t("common.refresh")}
@@ -447,21 +657,31 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <LayerCard className="px-5 py-4">
-          {loaded.done ? (
-            <Input
-              label={t("site.edit_pv")}
-              type="text"
-              inputMode="numeric"
-              autoComplete="off"
-              value={pvValue}
-              disabled={savingField !== null}
-              onChange={(e) => setPvDraft(e.target.value)}
-              onBlur={() => void commitField("site_pv")}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") e.currentTarget.blur();
-              }}
-              className="h-12 w-full text-2xl font-semibold tabular"
-            />
+          {siteLoaded.done ? (
+            <div className="flex flex-col gap-1.5">
+              <Input
+                label={t("site.edit_pv")}
+                type="text"
+                inputMode="numeric"
+                autoComplete="off"
+                value={pvValue}
+                disabled={savingField !== null}
+                onChange={(e) => setPvDraft(e.target.value)}
+                onBlur={() => void commitField("site_pv")}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") e.currentTarget.blur();
+                }}
+                className="h-12 w-full text-2xl font-semibold tabular"
+              />
+              {period && (
+                <div className="flex items-center gap-2 text-xs text-kumo-subtle tabular">
+                  <span>
+                    {t(`trend.days_${days}` as const)}: {period.curPv.toLocaleString()}
+                  </span>
+                  <DeltaSpan delta={period.pvDelta} />
+                </div>
+              )}
+            </div>
           ) : (
             <div className="flex flex-col gap-2">
               <Text variant="secondary" size="sm" as="span">
@@ -473,21 +693,31 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
         </LayerCard>
 
         <LayerCard className="px-5 py-4">
-          {loaded.done ? (
-            <Input
-              label={t("site.edit_uv")}
-              type="text"
-              inputMode="numeric"
-              autoComplete="off"
-              value={uvValue}
-              disabled={savingField !== null}
-              onChange={(e) => setUvDraft(e.target.value)}
-              onBlur={() => void commitField("site_uv")}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") e.currentTarget.blur();
-              }}
-              className="h-12 w-full text-2xl font-semibold tabular"
-            />
+          {siteLoaded.done ? (
+            <div className="flex flex-col gap-1.5">
+              <Input
+                label={t("site.edit_uv")}
+                type="text"
+                inputMode="numeric"
+                autoComplete="off"
+                value={uvValue}
+                disabled={savingField !== null}
+                onChange={(e) => setUvDraft(e.target.value)}
+                onBlur={() => void commitField("site_uv")}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") e.currentTarget.blur();
+                }}
+                className="h-12 w-full text-2xl font-semibold tabular"
+              />
+              {period && (
+                <div className="flex items-center gap-2 text-xs text-kumo-subtle tabular">
+                  <span>
+                    {t(`trend.days_${days}` as const)}: {period.curUv.toLocaleString()}
+                  </span>
+                  <DeltaSpan delta={period.uvDelta} />
+                </div>
+              )}
+            </div>
           ) : (
             <div className="flex flex-col gap-2">
               <Text variant="secondary" size="sm" as="span">
@@ -502,12 +732,16 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
           <Text variant="secondary" size="sm" as="span">
             {t("site.pages")}
           </Text>
-          {loaded.done ? (
+          {siteLoaded.done ? (
             <>
               <div className="text-2xl font-semibold text-kumo-strong tabular">
-                {pages.length.toLocaleString()}
+                {sitePageCount.toLocaleString()}
               </div>
-              <div className="text-xs text-kumo-subtle tabular">Σ {pagesPv.toLocaleString()} PV</div>
+              {period && (
+                <div className="text-xs text-kumo-subtle tabular">
+                  {t("site.page_trend_avg")}: {period.avgPv.toLocaleString()} PV
+                </div>
+              )}
             </>
           ) : (
             <SkeletonLine className="h-9 w-24" />
@@ -516,110 +750,285 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
       </div>
 
       <LayerCard className="px-5 py-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <Text variant="heading" as="h2">
-            {t("site.daily_trend")}
-          </Text>
-          <div className="flex items-center gap-1">
-            {RANGE_OPTIONS.map((n) => (
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <Text variant="heading" as="h2">
+              {t("site.daily_trend")}
+            </Text>
+            {period && (
+              <div className="flex flex-wrap items-center gap-2 text-xs text-kumo-subtle tabular">
+                <span>
+                  {t("site.period_summary", {
+                    days,
+                    pv: period.curPv.toLocaleString(),
+                    uv: period.curUv.toLocaleString(),
+                    avg: period.avgPv.toLocaleString(),
+                  })}
+                </span>
+                <DeltaSpan delta={period.pvDelta} />
+              </div>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1">
               <Button
-                key={n}
                 size="sm"
-                variant={days === n ? "secondary" : "ghost"}
-                onClick={() => setDays(n)}
+                variant={trendView === "chart" ? "secondary" : "ghost"}
+                icon={<ChartLineIcon />}
+                onClick={() => setTrendView("chart")}
               >
-                {t(`trend.days_${n}` as const)}
+                {t("site.view_chart")}
               </Button>
-            ))}
+              <Button
+                size="sm"
+                variant={trendView === "table" ? "secondary" : "ghost"}
+                icon={<TableIcon />}
+                onClick={() => setTrendView("table")}
+              >
+                {t("site.view_table")}
+              </Button>
+            </div>
+            <div className="flex items-center gap-1">
+              {RANGE_OPTIONS.map((n) => (
+                <Button
+                  key={n}
+                  size="sm"
+                  variant={days === n ? "secondary" : "ghost"}
+                  onClick={() => setDays(n)}
+                >
+                  {t(`trend.days_${n}` as const)}
+                </Button>
+              ))}
+            </div>
           </div>
         </div>
         <div className="mt-4">
-          {daily === null ? (
+          {period === null ? (
             <div className="flex h-[240px] flex-col justify-center gap-3">
               <SkeletonLine className="h-5 w-full" />
               <SkeletonLine className="h-5 w-4/5" />
             </div>
-          ) : daily.length > 0 ? (
-            <DailyTrendChart points={daily} label={t("site.daily_trend")} />
-          ) : (
+          ) : period.current.length === 0 ? (
             <div className="flex h-[240px] items-center justify-center text-kumo-subtle">—</div>
+          ) : trendView === "chart" ? (
+            <DailyTrendChart points={period.current} label={t("site.daily_trend")} />
+          ) : (
+            <div className="max-h-[260px] overflow-y-auto rounded-md ring ring-kumo-line">
+              <Table>
+                <Table.Header className="sticky top-0 z-10 bg-kumo-base">
+                  <Table.Row>
+                    <Table.Head>{t("site.col_day")}</Table.Head>
+                    <Table.Head className="text-right">PV</Table.Head>
+                    <Table.Head className="text-right">UV</Table.Head>
+                  </Table.Row>
+                </Table.Header>
+                <Table.Body>
+                  {tableDays.map((row) => (
+                    <Table.Row key={row.day}>
+                      <Table.Cell className="font-mono text-xs tabular">{row.day}</Table.Cell>
+                      <Table.Cell className="text-right tabular">{row.pv.toLocaleString()}</Table.Cell>
+                      <Table.Cell className="text-right tabular">{row.uv.toLocaleString()}</Table.Cell>
+                    </Table.Row>
+                  ))}
+                </Table.Body>
+              </Table>
+            </div>
           )}
         </div>
       </LayerCard>
 
-      <LayerCard className="p-0">
-        <div className="px-5 py-4">
-          <Text variant="heading" as="h2">
-            {t("site.pages")}
-          </Text>
-        </div>
-        <div className="overflow-x-auto">
-          <Table>
-            <Table.Header>
-              <Table.Row>
-                <Table.Head>{t("site.col_path")}</Table.Head>
-                <Table.Head className="w-24 text-right">PV</Table.Head>
-                <Table.Head className="w-48">
-                  <span className="sr-only">{t("common.actions")}</span>
-                </Table.Head>
-              </Table.Row>
-            </Table.Header>
-            <Table.Body>
-              {!loaded.done ? (
-                [0, 1, 2].map((i) => (
-                  <Table.Row key={i}>
-                    <Table.Cell colSpan={3}>
-                      <SkeletonLine className="h-6 w-full" />
-                    </Table.Cell>
-                  </Table.Row>
-                ))
-              ) : loaded.error ? (
-                <Table.Row>
-                  <Table.Cell colSpan={3} className="py-12 text-center text-kumo-danger">
-                    {t("common.error")}
-                  </Table.Cell>
-                </Table.Row>
-              ) : paged.length === 0 ? (
-                <Table.Row>
-                  <Table.Cell colSpan={3}>
-                    <Empty size="sm" title={t("sites.empty")} />
-                  </Table.Cell>
-                </Table.Row>
-              ) : (
-                paged.map((p) => (
-                  <Table.Row key={p.page_key}>
-                    <Table.Cell className="font-mono text-xs">
-                      <span className="block max-w-md truncate" title={p.path}>
-                        {p.path}
-                      </span>
-                    </Table.Cell>
-                    <Table.Cell className="text-right tabular">{(p.pv || 0).toLocaleString()}</Table.Cell>
-                    <Table.Cell>
-                      <div className="flex items-center justify-end gap-2">
-                        <Button variant="ghost" size="sm" onClick={() => openPageEdit(p)}>
-                          {t("common.edit")}
-                        </Button>
-                        <Button
-                          variant="secondary-destructive"
-                          size="sm"
-                          loading={deletingPage === p.page_key}
-                          disabled={deletingPage !== null && deletingPage !== p.page_key}
-                          onClick={() => void deletePage(p)}
-                        >
-                          {t("common.delete")}
-                        </Button>
-                      </div>
-                    </Table.Cell>
-                  </Table.Row>
-                ))
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <Toolbar className="w-full max-w-3xl flex-1">
+            <Toolbar.InputGroup aria-label={t("common.search")} className="min-w-0 flex-1">
+              <InputGroup.Addon>
+                <MagnifyingGlassIcon />
+              </InputGroup.Addon>
+              <InputGroup.Input
+                placeholder={t("site.pages_search_placeholder")}
+                value={pageSearchDraft}
+                onChange={(e) => setPageSearchDraft(e.target.value)}
+              />
+              {pageSearchDraft && (
+                <InputGroup.Addon>
+                  <button
+                    type="button"
+                    aria-label={t("site.pages_clear_search")}
+                    className="inline-flex text-kumo-subtle hover:text-kumo-default"
+                    onClick={() => {
+                      setPageSearchDraft("");
+                      setPageSearch("");
+                      setPagesPage(1);
+                    }}
+                  >
+                    <XIcon className="size-3.5" />
+                  </button>
+                </InputGroup.Addon>
               )}
-            </Table.Body>
-          </Table>
+            </Toolbar.InputGroup>
+            <Select
+              aria-label={t("site.pages_sort")}
+              value={pageSortPreset}
+              onValueChange={(value) => {
+                if (!value) return;
+                setPageSortPreset(value as PageSortPreset);
+                setPagesPage(1);
+              }}
+              items={PAGE_SORT_ITEMS}
+              render={<Toolbar.Button />}
+            />
+            <Select
+              aria-label={t("common.page_size", { n: pageSize })}
+              value={String(pageSize)}
+              onValueChange={(value) => {
+                if (!value) return;
+                setPageSize(Number(value));
+                setPagesPage(1);
+              }}
+              items={sizeItems}
+              render={<Toolbar.Button />}
+            />
+          </Toolbar>
+
+          {selectedKeys.length > 0 && (
+            <div className="ml-auto flex items-center gap-2">
+              <span className="text-xs text-kumo-subtle tabular">
+                {selectedKeys.length} {t("site.pages_selected")}
+              </span>
+              <Button
+                variant="destructive"
+                size="sm"
+                onClick={() => {
+                  setBatchPages(selectedKeys);
+                  setConfirmBatchPages(true);
+                }}
+              >
+                {t("site.pages_batch_delete")}
+              </Button>
+            </div>
+          )}
         </div>
-        <TablePager page={currentPage} totalPages={totalPages} onPageChange={setPagesPage}>
-          {pages.length.toLocaleString()} {t("site.pages")}
-        </TablePager>
-      </LayerCard>
+
+        <LayerCard className="p-0">
+          <div className="px-5 py-4">
+            <Text variant="heading" as="h2">
+              {t("site.pages")}
+            </Text>
+          </div>
+          <div className="overflow-x-auto">
+            <Table>
+              <Table.Header>
+                <Table.Row>
+                  <Table.CheckHead
+                    aria-label={t("site.pages_select_all")}
+                    checked={allPagesSelected}
+                    indeterminate={somePagesSelected}
+                    disabled={pageKeys.length === 0}
+                    onCheckedChange={toggleAllPages}
+                  />
+                  <Table.Head>{t("site.col_path")}</Table.Head>
+                  <Table.Head className="w-24 text-right">PV</Table.Head>
+                  <Table.Head className="w-56">
+                    <span className="sr-only">{t("common.actions")}</span>
+                  </Table.Head>
+                </Table.Row>
+              </Table.Header>
+              <Table.Body>
+                {!pagesLoaded.done ? (
+                  [0, 1, 2].map((i) => (
+                    <Table.Row key={i}>
+                      <Table.Cell colSpan={PAGE_COLUMNS}>
+                        <SkeletonLine className="h-6 w-full" />
+                      </Table.Cell>
+                    </Table.Row>
+                  ))
+                ) : pagesLoaded.error ? (
+                  <Table.Row>
+                    <Table.Cell colSpan={PAGE_COLUMNS} className="py-12 text-center text-kumo-danger">
+                      {pagesLoaded.error}
+                    </Table.Cell>
+                  </Table.Row>
+                ) : pages.length === 0 ? (
+                  <Table.Row>
+                    <Table.Cell colSpan={PAGE_COLUMNS}>
+                      <Empty size="sm" title={pageSearch ? t("site.pages_empty_search") : t("sites.empty")} />
+                      {pageSearch && (
+                        <div className="flex justify-center pb-4">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              setPageSearchDraft("");
+                              setPageSearch("");
+                              setPagesPage(1);
+                            }}
+                          >
+                            {t("site.pages_clear_search")}
+                          </Button>
+                        </div>
+                      )}
+                    </Table.Cell>
+                  </Table.Row>
+                ) : (
+                  pages.map((p) => {
+                    const checked = selectedKeys.includes(p.page_key);
+                    return (
+                      <Table.Row key={p.page_key} variant={checked ? "selected" : "default"}>
+                        <Table.CheckCell
+                          aria-label={t("site.pages_select_one", { path: p.path })}
+                          checked={checked}
+                          onCheckedChange={() => togglePageSelect(p.page_key)}
+                        />
+                        <Table.Cell className="font-mono text-xs">
+                          <span className="block max-w-md truncate" title={p.path}>
+                            {p.path}
+                          </span>
+                        </Table.Cell>
+                        <Table.Cell className="text-right tabular">{(p.pv || 0).toLocaleString()}</Table.Cell>
+                        <Table.Cell>
+                          <div className="flex items-center justify-end gap-1.5">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              icon={<TrendUpIcon />}
+                              aria-label={`${t("site.page_trend_btn")}: ${p.path}`}
+                              title={t("site.page_trend_title")}
+                              onClick={() => setPageTrend({ page: p, open: true })}
+                            >
+                              {t("site.page_trend_btn")}
+                            </Button>
+                            <Button variant="ghost" size="sm" onClick={() => openPageEdit(p)}>
+                              {t("common.edit")}
+                            </Button>
+                            <Button
+                              variant="secondary-destructive"
+                              size="sm"
+                              loading={deletingPage === p.page_key}
+                              disabled={deletingPage !== null && deletingPage !== p.page_key}
+                              onClick={() => void deletePage(p)}
+                            >
+                              {t("common.delete")}
+                            </Button>
+                          </div>
+                        </Table.Cell>
+                      </Table.Row>
+                    );
+                  })
+                )}
+              </Table.Body>
+            </Table>
+          </div>
+          <TablePager page={pagesPage} totalPages={totalPagesCount} onPageChange={setPagesPage}>
+            {pagesLoaded.total.toLocaleString()} {t("site.pages")}
+          </TablePager>
+        </LayerCard>
+      </div>
+
+      <EmbedSnippetCard
+        baseUrl={conn?.baseUrl ?? "https://your-backend.example.com"}
+        siteKey={siteKey}
+        allowedOrigin={site?.allowed_origin}
+      />
 
       <LayerCard className="flex flex-col gap-3 p-5">
         <div className="space-y-1">
@@ -714,6 +1123,48 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
           </Button>
         </div>
       </LayerCard>
+
+      <PageTrendDialog
+        open={pageTrend.open}
+        page={pageTrend.page}
+        onOpenChange={(open) => setPageTrend((cur) => ({ ...cur, open }))}
+      />
+
+      <LayerDialog.Alert
+        open={confirmBatchPages}
+        onOpenChange={(open) => {
+          if (!batchPagesBusy) setConfirmBatchPages(open);
+        }}
+        dismissDisabled={batchPagesBusy}
+      >
+        <LayerDialog.Content size="sm">
+          <LayerDialog.Title>{t("site.pages_batch_delete")}</LayerDialog.Title>
+          <LayerDialog.Description>
+            {batchPages.length} {t("site.pages_selected")} — {t("site.pages_batch_delete_hint")}
+          </LayerDialog.Description>
+          <LayerDialog.Body>
+            <ul className="flex flex-col gap-1 font-mono text-xs text-kumo-default">
+              {batchPages.slice(0, BATCH_LIST_LIMIT).map((key) => (
+                <li key={key} className="break-all">
+                  {key}
+                </li>
+              ))}
+              {batchPages.length > BATCH_LIST_LIMIT && (
+                <li className="font-sans text-kumo-subtle">+{batchPages.length - BATCH_LIST_LIMIT}</li>
+              )}
+            </ul>
+          </LayerDialog.Body>
+          <LayerDialog.Actions>
+            <LayerDialog.Action
+              variant="destructive"
+              loading={batchPagesBusy}
+              onClick={() => void deleteSelectedPages()}
+            >
+              {t("common.confirm")}
+            </LayerDialog.Action>
+          </LayerDialog.Actions>
+        </LayerDialog.Content>
+      </LayerDialog.Alert>
 
       <LayerDialog.Root
         open={pageEdit.open}

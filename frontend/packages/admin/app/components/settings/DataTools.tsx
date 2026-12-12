@@ -1,9 +1,9 @@
 import { Button } from "@cloudflare/kumo/components/button";
 import { Text } from "@cloudflare/kumo/components/text";
 import { useKumoToastManager } from "@cloudflare/kumo/components/toast";
-import { DownloadSimpleIcon, UploadSimpleIcon, XIcon } from "@phosphor-icons/react";
+import { DownloadSimpleIcon, FileCsvIcon, UploadSimpleIcon, XIcon } from "@phosphor-icons/react";
 import { type ChangeEvent, useRef, useState } from "react";
-import { api, downloadExport } from "~/lib/api";
+import { api, downloadCsv, downloadExport } from "~/lib/api";
 import { useActiveConnection } from "~/lib/connections";
 import { useT } from "~/lib/i18n";
 
@@ -11,37 +11,54 @@ export function ExportSection() {
   const t = useT();
   const toast = useKumoToastManager();
   const conn = useActiveConnection();
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"json" | "csv" | null>(null);
 
-  async function download() {
+  async function download(kind: "json" | "csv") {
     if (!conn?.token || busy) return;
-    setBusy(true);
+    setBusy(kind);
     try {
-      await downloadExport();
+      if (kind === "json") {
+        await downloadExport();
+      } else {
+        await downloadCsv();
+      }
     } catch (err: unknown) {
       toast.add({ title: err instanceof Error ? err.message : t("common.error"), variant: "error" });
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
 
   return (
-    <div className="flex items-center justify-between gap-4">
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0 space-y-0.5">
         <div className="text-sm font-medium text-kumo-default">{t("settings.export_db")}</div>
         <Text variant="secondary" size="xs" as="p">
           {t("settings.export_hint")}
         </Text>
       </div>
-      <Button
-        variant="outline"
-        size="sm"
-        icon={<DownloadSimpleIcon />}
-        loading={busy}
-        onClick={() => void download()}
-      >
-        {t("settings.download")}
-      </Button>
+      <div className="flex shrink-0 flex-wrap gap-2">
+        <Button
+          variant="outline"
+          size="sm"
+          icon={<DownloadSimpleIcon />}
+          loading={busy === "json"}
+          disabled={busy !== null}
+          onClick={() => void download("json")}
+        >
+          {t("settings.download")}
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          icon={<FileCsvIcon />}
+          loading={busy === "csv"}
+          disabled={busy !== null}
+          onClick={() => void download("csv")}
+        >
+          {t("settings.export_csv")}
+        </Button>
+      </div>
     </div>
   );
 }

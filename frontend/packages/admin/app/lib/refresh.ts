@@ -1,16 +1,21 @@
 // Auto-refresh: a shared tick that pages include in their fetch dependencies.
 // A single driver (mounted once by the app layout) advances the tick on an
 // interval while the tab is visible and right after the tab becomes visible
-// again; pages just re-run their loaders. The user can pause it, and the
-// choice is remembered.
+// again; pages just re-run their loaders. The user can pause it or pick a
+// different interval, and both choices are remembered.
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { REFRESH_INTERVAL_MS } from "./config";
 
-const KEY = "bsz.auto-refresh";
+const ENABLED_KEY = "bsz.auto-refresh";
+const INTERVAL_KEY = "bsz.auto-refresh-ms";
+
+export const REFRESH_INTERVAL_OPTIONS = [10_000, 30_000, 60_000, 300_000] as const;
+export type RefreshIntervalMs = (typeof REFRESH_INTERVAL_OPTIONS)[number];
 
 type RefreshState = {
   enabled: boolean;
+  intervalMs: RefreshIntervalMs;
   /** Increases on every automatic or manual refresh. */
   tick: number;
   /** When the last tick happened (ms epoch), null before the first one. */
@@ -19,18 +24,33 @@ type RefreshState = {
 
 function readEnabled(): boolean {
   if (typeof localStorage === "undefined") return true;
-  return localStorage.getItem(KEY) !== "off";
+  return localStorage.getItem(ENABLED_KEY) !== "off";
+}
+
+function readInterval(): RefreshIntervalMs {
+  if (typeof localStorage === "undefined") return REFRESH_INTERVAL_MS as RefreshIntervalMs;
+  const raw = Number(localStorage.getItem(INTERVAL_KEY));
+  if ((REFRESH_INTERVAL_OPTIONS as readonly number[]).includes(raw)) {
+    return raw as RefreshIntervalMs;
+  }
+  return REFRESH_INTERVAL_MS as RefreshIntervalMs;
 }
 
 let state: RefreshState = {
   enabled: readEnabled(),
+  intervalMs: readInterval(),
   tick: 0,
   // Loading the page counts as the first refresh, so "updated Ns ago" has a start.
   at: typeof document === "undefined" ? null : Date.now(),
 };
 const listeners = new Set<() => void>();
 
-const SERVER_STATE: RefreshState = { enabled: true, tick: 0, at: null };
+const SERVER_STATE: RefreshState = {
+  enabled: true,
+  intervalMs: REFRESH_INTERVAL_MS as RefreshIntervalMs,
+  tick: 0,
+  at: null,
+};
 
 function getState(): RefreshState {
   return state;
@@ -54,15 +74,27 @@ export function refreshNow(): void {
 }
 
 export function setAutoRefresh(enabled: boolean): void {
-  if (typeof localStorage !== "undefined") localStorage.setItem(KEY, enabled ? "on" : "off");
+  if (typeof localStorage !== "undefined") localStorage.setItem(ENABLED_KEY, enabled ? "on" : "off");
   set({ enabled });
 }
 
+export function setRefreshInterval(intervalMs: RefreshIntervalMs): void {
+  if (typeof localStorage !== "undefined") {
+    localStorage.setItem(INTERVAL_KEY, String(intervalMs));
+    localStorage.setItem(ENABLED_KEY, "on");
+  }
+  set({ enabled: true, intervalMs });
+}
+
 /** Current refresh state. `tick` is meant to be spread into fetch dependencies. */
-export function useAutoRefresh(): RefreshState & { toggle: () => void } {
+export function useAutoRefresh(): RefreshState & {
+  toggle: () => void;
+  setIntervalMs: (ms: RefreshIntervalMs) => void;
+} {
   const current = useSyncExternalStore(subscribe, getState, () => SERVER_STATE);
   const toggle = useCallback(() => setAutoRefresh(!state.enabled), []);
-  return { ...current, toggle };
+  const setIntervalMs = useCallback((ms: RefreshIntervalMs) => setRefreshInterval(ms), []);
+  return { ...current, toggle, setIntervalMs };
 }
 
 /** Re-renders every `ms`; for "updated N s ago" style labels. */
@@ -77,7 +109,7 @@ export function useClock(ms: number): number {
 
 /** Mount once, near the root: keeps the tick running. */
 export function useRefreshDriver(): void {
-  const enabled = useSyncExternalStore(subscribe, getState, () => SERVER_STATE).enabled;
+  const { enabled, intervalMs } = useSyncExternalStore(subscribe, getState, () => SERVER_STATE);
 
   useEffect(() => {
     if (!enabled) return;
@@ -90,11 +122,11 @@ export function useRefreshDriver(): void {
 
     const id = setInterval(() => {
       if (document.visibilityState === "visible") bump();
-    }, REFRESH_INTERVAL_MS);
+    }, intervalMs);
 
     const onVisibility = () => {
       // Coming back to a stale tab should not wait for the next interval.
-      if (document.visibilityState === "visible" && Date.now() - last >= REFRESH_INTERVAL_MS) bump();
+      if (document.visibilityState === "visible" && Date.now() - last >= intervalMs) bump();
     };
     document.addEventListener("visibilitychange", onVisibility);
 
@@ -102,5 +134,5 @@ export function useRefreshDriver(): void {
       clearInterval(id);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [enabled]);
+  }, [enabled, intervalMs]);
 }

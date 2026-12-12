@@ -1,5 +1,6 @@
 import { Button } from "@cloudflare/kumo/components/button";
 import { Empty } from "@cloudflare/kumo/components/empty";
+import { Input } from "@cloudflare/kumo/components/input";
 import { InputGroup } from "@cloudflare/kumo/components/input-group";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { LayerDialog } from "@cloudflare/kumo/components/layer-dialog";
@@ -9,59 +10,96 @@ import { Table } from "@cloudflare/kumo/components/table";
 import { Text } from "@cloudflare/kumo/components/text";
 import { useKumoToastManager } from "@cloudflare/kumo/components/toast";
 import { Toolbar } from "@cloudflare/kumo/components/toolbar";
-import { ArrowRightIcon, ArrowsClockwiseIcon, MagnifyingGlassIcon } from "@phosphor-icons/react";
-import { useEffect, useMemo, useState } from "react";
-import { Link, type MetaDescriptor, useNavigate } from "react-router";
+import {
+  ArrowDownIcon,
+  ArrowRightIcon,
+  ArrowsClockwiseIcon,
+  ArrowUpIcon,
+  FileCsvIcon,
+  LockSimpleIcon,
+  MagnifyingGlassIcon,
+  PlusIcon,
+  XIcon,
+} from "@phosphor-icons/react";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { Link, type MetaDescriptor, useNavigate, useSearchParams } from "react-router";
 import { PageHeader } from "~/components/app-shell/PageHeader";
+import { Sparkline } from "~/components/charts/Sparkline";
 import { TablePager } from "~/components/ui/TablePager";
-import { api, type SiteKey } from "~/lib/api";
+import {
+  api,
+  createSite,
+  downloadCsv,
+  listSites,
+  type SiteKey,
+  type SiteSort,
+  type SortOrder,
+  siteTrends,
+} from "~/lib/api";
 import { SITE_PAGE_SIZE } from "~/lib/config";
 import { useActiveConnection } from "~/lib/connections";
 import { t, useT } from "~/lib/i18n";
 import { refreshNow, useAutoRefresh } from "~/lib/refresh";
 
-type Sort = "pv-desc" | "pv-asc" | "uv-desc" | "uv-asc" | "key-asc";
+type SortPreset =
+  | "pv:desc"
+  | "pv:asc"
+  | "uv:desc"
+  | "uv:asc"
+  | "pages:desc"
+  | "pages:asc"
+  | "key:asc"
+  | "key:desc";
 
-/** Labels are symbols on purpose: they read the same in every locale. */
-const SORT_ITEMS = {
-  "pv-desc": "PV ↓",
-  "pv-asc": "PV ↑",
-  "uv-desc": "UV ↓",
-  "uv-asc": "UV ↑",
-  "key-asc": "A → Z",
-} as const;
+const SORT_ITEMS: Record<SortPreset, string> = {
+  "pv:desc": "PV ↓",
+  "pv:asc": "PV ↑",
+  "uv:desc": "UV ↓",
+  "uv:asc": "UV ↑",
+  "pages:desc": "Pages ↓",
+  "pages:asc": "Pages ↑",
+  "key:asc": "A → Z",
+  "key:desc": "Z → A",
+};
 
-/** `/keys` rows carry a page count on current backends; older ones omit it. */
-type SiteRow = SiteKey & { page_count?: number };
+const VALID_SORTS = new Set<SiteSort>(["pv", "uv", "pages", "key"]);
+const PAGE_SIZES = [20, 50, 100] as const;
 
-type Loaded = { sites: SiteRow[]; done: boolean; error: string | null };
+type Loaded = { sites: SiteKey[]; total: number; done: boolean; error: string | null };
 
-const LOADING: Loaded = { sites: [], done: false, error: null };
-const NOT_LOADED: Loaded = { sites: [], done: true, error: null };
+const LOADING: Loaded = { sites: [], total: 0, done: false, error: null };
+const NOT_LOADED: Loaded = { sites: [], total: 0, done: true, error: null };
 /** How many keys the batch dialog lists before collapsing the rest into "+N". */
 const BATCH_LIST_LIMIT = 8;
+const CREATE_SITE_FORM = "site-create-form";
+const COLUMNS = 6;
 
 function errorMessage(e: unknown, fallback: string): string {
   return e instanceof Error && e.message ? e.message : fallback;
 }
 
-function compareSites(a: SiteRow, b: SiteRow, sort: Sort): number {
-  switch (sort) {
-    case "pv-desc":
-      return (b.site_pv || 0) - (a.site_pv || 0);
-    case "pv-asc":
-      return (a.site_pv || 0) - (b.site_pv || 0);
-    case "uv-desc":
-      return (b.site_uv || 0) - (a.site_uv || 0);
-    case "uv-asc":
-      return (a.site_uv || 0) - (b.site_uv || 0);
-    case "key-asc":
-      return a.site_key.localeCompare(b.site_key);
-  }
-}
-
 function siteHref(siteKey: string): string {
   return `/app/sites/${encodeURIComponent(siteKey)}`;
+}
+
+function parsePositiveInt(raw: string | null, fallback: number): number {
+  if (!raw) return fallback;
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? n : fallback;
+}
+
+function parseSort(raw: string | null): SiteSort {
+  return raw && VALID_SORTS.has(raw as SiteSort) ? (raw as SiteSort) : "pv";
+}
+
+function parseOrder(raw: string | null, sort: SiteSort): SortOrder {
+  if (raw === "asc" || raw === "desc") return raw;
+  return sort === "key" ? "asc" : "desc";
+}
+
+function parseSize(raw: string | null): number {
+  const n = parsePositiveInt(raw, SITE_PAGE_SIZE);
+  return (PAGE_SIZES as readonly number[]).includes(n) ? n : SITE_PAGE_SIZE;
 }
 
 export function meta(): MetaDescriptor[] {
@@ -75,39 +113,105 @@ export default function SitesPage() {
   const conn = useActiveConnection();
   const token = conn?.token;
   const { tick } = useAutoRefresh();
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  const [search, setSearch] = useState("");
-  const [sort, setSort] = useState<Sort>("pv-desc");
-  const [page, setPage] = useState(1);
+  const query = searchParams.get("q") ?? "";
+  const sort = parseSort(searchParams.get("sort"));
+  const order = parseOrder(searchParams.get("order"), sort);
+  const page = parsePositiveInt(searchParams.get("page"), 1);
+  const size = parseSize(searchParams.get("size"));
+  const sortPreset: SortPreset = `${sort}:${order}`;
+
+  const [draftSearch, setDraftSearch] = useState(query);
   const [selected, setSelected] = useState<string[]>([]);
   const [loaded, setLoaded] = useState<Loaded>(LOADING);
+  const [trends, setTrends] = useState<Record<string, number[]>>({});
   const [refreshing, setRefreshing] = useState(false);
+  const [csvBusy, setCsvBusy] = useState(false);
 
-  // The batch dialog works on a snapshot so its contents stay still while it closes.
+  // Batch delete dialog state
   const [batchKeys, setBatchKeys] = useState<string[]>([]);
   const [confirmBatch, setConfirmBatch] = useState(false);
   const [batchBusy, setBatchBusy] = useState(false);
 
+  // Create site dialog state
+  const [createOpen, setCreateOpen] = useState(false);
+  const [newSiteKey, setNewSiteKey] = useState("");
+  const [newOrigin, setNewOrigin] = useState("");
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [createBusy, setCreateBusy] = useState(false);
+
   useEffect(() => {
-    // `meta` only runs on navigation; this keeps the title in the active locale.
     document.title = `${t("sites.title")} · Busuanzi`;
   }, [t]);
 
   useEffect(() => {
+    setDraftSearch(query);
+  }, [query]);
+
+  // Debounce search text into URL `q` parameter.
+  useEffect(() => {
+    const trimmed = draftSearch.trim();
+    if (trimmed === query) return;
+    const id = window.setTimeout(() => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (trimmed) next.set("q", trimmed);
+          else next.delete("q");
+          next.delete("page");
+          return next;
+        },
+        { replace: true },
+      );
+    }, 250);
+    return () => window.clearTimeout(id);
+  }, [draftSearch, query, setSearchParams]);
+
+  // Clear selection whenever query/paging/sort changes.
+  useEffect(() => {
+    void query;
+    void sort;
+    void order;
+    void page;
+    void size;
+    setSelected([]);
+  }, [query, sort, order, page, size]);
+
+  // Fetch paginated sites from server.
+  useEffect(() => {
+    void tick;
     if (!token) {
       setLoaded(NOT_LOADED);
       return;
     }
     let cancelled = false;
     setRefreshing(true);
-    api
-      .get<SiteRow[]>("/keys?count=500")
+    listSites({
+      search: query || undefined,
+      sort,
+      order,
+      cursor: (page - 1) * size,
+      count: size,
+    })
       .then((r) => {
-        if (!cancelled) setLoaded({ sites: r.data ?? [], done: true, error: null });
+        if (!cancelled) {
+          setLoaded({
+            sites: r.data ?? [],
+            total: r.total ?? r.data?.length ?? 0,
+            done: true,
+            error: null,
+          });
+        }
       })
       .catch((e: unknown) => {
         if (!cancelled) {
-          setLoaded((cur) => ({ sites: cur.sites, done: true, error: errorMessage(e, t("common.error")) }));
+          setLoaded((cur) => ({
+            sites: cur.sites,
+            total: cur.total,
+            done: true,
+            error: errorMessage(e, t("common.error")),
+          }));
         }
       })
       .finally(() => {
@@ -116,27 +220,99 @@ export default function SitesPage() {
     return () => {
       cancelled = true;
     };
+  }, [token, tick, query, sort, order, page, size, t]);
+
+  // Non-blocking 7-day sparklines for the busiest sites.
+  useEffect(() => {
+    void tick;
+    if (!token) {
+      setTrends({});
+      return;
+    }
+    let cancelled = false;
+    siteTrends(7, 200)
+      .then((list) => {
+        if (cancelled) return;
+        const map: Record<string, number[]> = {};
+        for (const item of list) map[item.site_key] = item.pv;
+        setTrends(map);
+      })
+      .catch(() => {
+        // Sparklines are progressive enhancement; keep table functional on error.
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [token, tick]);
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const list = q ? loaded.sites.filter((s) => s.site_key.toLowerCase().includes(q)) : [...loaded.sites];
-    list.sort((a, b) => compareSites(a, b, sort));
-    return list;
-  }, [loaded.sites, search, sort]);
+  const totalPages = Math.max(1, Math.ceil(loaded.total / size));
 
-  // The page can shrink under the user (search, refresh); keep it inside range.
-  const totalPages = Math.max(1, Math.ceil(filtered.length / SITE_PAGE_SIZE));
-  const currentPage = Math.min(page, totalPages);
-  const paged = filtered.slice((currentPage - 1) * SITE_PAGE_SIZE, currentPage * SITE_PAGE_SIZE);
-  const pageKeys = paged.map((s) => s.site_key);
+  // Clamp page if rows were deleted and the current page is now past the end.
+  useEffect(() => {
+    if (loaded.done && page > totalPages) {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (totalPages <= 1) next.delete("page");
+          else next.set("page", String(totalPages));
+          return next;
+        },
+        { replace: true },
+      );
+    }
+  }, [loaded.done, page, totalPages, setSearchParams]);
 
-  // Drop selections that fell out of the list (deleted elsewhere, or after a batch delete).
+  function updateParams(mutator: (next: URLSearchParams) => void) {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      mutator(next);
+      return next;
+    });
+  }
+
+  function setPage(nextPage: number) {
+    updateParams((next) => {
+      if (nextPage <= 1) next.delete("page");
+      else next.set("page", String(nextPage));
+    });
+  }
+
+  function setSortOrder(nextSort: SiteSort, nextOrder: SortOrder) {
+    updateParams((next) => {
+      if (nextSort === "pv" && nextOrder === "desc") {
+        next.delete("sort");
+        next.delete("order");
+      } else {
+        next.set("sort", nextSort);
+        next.set("order", nextOrder);
+      }
+      next.delete("page");
+    });
+  }
+
+  function toggleColumnSort(col: SiteSort) {
+    if (sort === col) {
+      setSortOrder(col, order === "desc" ? "asc" : "desc");
+    } else {
+      setSortOrder(col, col === "key" ? "asc" : "desc");
+    }
+  }
+
+  function setPageSize(nextSize: number) {
+    updateParams((next) => {
+      if (nextSize === SITE_PAGE_SIZE) next.delete("size");
+      else next.set("size", String(nextSize));
+      next.delete("page");
+    });
+  }
+
+  const pageKeys = loaded.sites.map((s) => s.site_key);
+
   const selectedKeys = useMemo(() => {
     if (selected.length === 0) return selected;
-    const known = new Set(loaded.sites.map((s) => s.site_key));
+    const known = new Set(pageKeys);
     return selected.filter((key) => known.has(key));
-  }, [loaded.sites, selected]);
+  }, [pageKeys, selected]);
 
   const allSelected = pageKeys.length > 0 && pageKeys.every((key) => selectedKeys.includes(key));
   const someSelected = !allSelected && pageKeys.some((key) => selectedKeys.includes(key));
@@ -168,6 +344,60 @@ export default function SitesPage() {
     }
   }
 
+  async function handleExportCsv() {
+    if (!token || csvBusy) return;
+    setCsvBusy(true);
+    try {
+      await downloadCsv();
+    } catch (e) {
+      toast.add({ title: errorMessage(e, t("common.error")), variant: "error" });
+    } finally {
+      setCsvBusy(false);
+    }
+  }
+
+  async function handleCreateSite(e: FormEvent) {
+    e.preventDefault();
+    if (createBusy) return;
+    const key = newSiteKey.trim();
+    if (!key) {
+      setCreateError(t("sites.create_key_required"));
+      return;
+    }
+    setCreateBusy(true);
+    setCreateError(null);
+    try {
+      const r = await createSite(key, newOrigin.trim() || undefined);
+      if (!r.success) throw new Error(r.message ?? t("common.error"));
+      toast.add({ title: t("sites.create_success", { site: key }), variant: "success" });
+      setCreateOpen(false);
+      setNewSiteKey("");
+      setNewOrigin("");
+      refreshNow();
+    } catch (err) {
+      setCreateError(errorMessage(err, t("common.error")));
+    } finally {
+      setCreateBusy(false);
+    }
+  }
+
+  const sizeItems = useMemo(() => {
+    const items: Record<string, string> = {};
+    for (const n of PAGE_SIZES) {
+      items[String(n)] = t("common.page_size", { n });
+    }
+    return items;
+  }, [t]);
+
+  function SortIndicator({ col }: { col: SiteSort }) {
+    if (sort !== col) return null;
+    return order === "asc" ? (
+      <ArrowUpIcon className="inline size-3 text-kumo-default" />
+    ) : (
+      <ArrowDownIcon className="inline size-3 text-kumo-default" />
+    );
+  }
+
   return (
     <div className="page flex flex-col gap-6">
       <PageHeader
@@ -180,33 +410,83 @@ export default function SitesPage() {
             </>
           )
         }
+        actions={
+          token ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                icon={<FileCsvIcon />}
+                loading={csvBusy}
+                onClick={() => void handleExportCsv()}
+              >
+                {t("common.export_csv")}
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                icon={<PlusIcon />}
+                onClick={() => {
+                  setCreateError(null);
+                  setCreateOpen(true);
+                }}
+              >
+                {t("sites.new_site")}
+              </Button>
+            </div>
+          ) : undefined
+        }
       />
 
       <div className="flex flex-wrap items-center gap-2">
-        {/* Search, sort and refresh as one Kumo Toolbar card. */}
-        <Toolbar className="w-full max-w-2xl flex-1">
+        <Toolbar className="w-full max-w-3xl flex-1">
           <Toolbar.InputGroup aria-label={t("common.search")} className="min-w-0 flex-1">
             <InputGroup.Addon>
               <MagnifyingGlassIcon />
             </InputGroup.Addon>
             <InputGroup.Input
               placeholder={t("sites.search_placeholder")}
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setPage(1);
-              }}
+              value={draftSearch}
+              onChange={(e) => setDraftSearch(e.target.value)}
             />
+            {draftSearch && (
+              <InputGroup.Addon>
+                <button
+                  type="button"
+                  aria-label={t("sites.clear_search")}
+                  className="inline-flex text-kumo-subtle hover:text-kumo-default"
+                  onClick={() => {
+                    setDraftSearch("");
+                    updateParams((next) => {
+                      next.delete("q");
+                      next.delete("page");
+                    });
+                  }}
+                >
+                  <XIcon className="size-3.5" />
+                </button>
+              </InputGroup.Addon>
+            )}
           </Toolbar.InputGroup>
           <Select
             aria-label={t("sites.sort")}
-            value={sort}
+            value={sortPreset}
             onValueChange={(value) => {
               if (!value) return;
-              setSort(value);
-              setPage(1);
+              const [s, o] = value.split(":") as [SiteSort, SortOrder];
+              setSortOrder(s, o);
             }}
             items={SORT_ITEMS}
+            render={<Toolbar.Button />}
+          />
+          <Select
+            aria-label={t("common.page_size", { n: size })}
+            value={String(size)}
+            onValueChange={(value) => {
+              if (!value) return;
+              setPageSize(Number(value));
+            }}
+            items={sizeItems}
             render={<Toolbar.Button />}
           />
           <Toolbar.Button
@@ -248,36 +528,90 @@ export default function SitesPage() {
                   disabled={pageKeys.length === 0}
                   onCheckedChange={toggleAll}
                 />
-                <Table.Head>{t("sites.col_site")}</Table.Head>
-                <Table.Head className="w-28 text-right">{t("sites.col_pv")}</Table.Head>
-                <Table.Head className="w-28 text-right">{t("sites.col_uv")}</Table.Head>
-                <Table.Head className="w-28 text-right">{t("sites.col_pages")}</Table.Head>
+                <Table.Head>
+                  <button
+                    type="button"
+                    className="inline-flex cursor-pointer items-center gap-1 hover:text-kumo-default"
+                    onClick={() => toggleColumnSort("key")}
+                  >
+                    {t("sites.col_site")}
+                    <SortIndicator col="key" />
+                  </button>
+                </Table.Head>
+                <Table.Head className="hidden w-28 md:table-cell">{t("sites.col_trend")}</Table.Head>
+                <Table.Head className="w-28 text-right">
+                  <button
+                    type="button"
+                    className="inline-flex cursor-pointer items-center justify-end gap-1 hover:text-kumo-default"
+                    onClick={() => toggleColumnSort("pv")}
+                  >
+                    {t("sites.col_pv")}
+                    <SortIndicator col="pv" />
+                  </button>
+                </Table.Head>
+                <Table.Head className="w-28 text-right">
+                  <button
+                    type="button"
+                    className="inline-flex cursor-pointer items-center justify-end gap-1 hover:text-kumo-default"
+                    onClick={() => toggleColumnSort("uv")}
+                  >
+                    {t("sites.col_uv")}
+                    <SortIndicator col="uv" />
+                  </button>
+                </Table.Head>
+                <Table.Head className="w-28 text-right">
+                  <button
+                    type="button"
+                    className="inline-flex cursor-pointer items-center justify-end gap-1 hover:text-kumo-default"
+                    onClick={() => toggleColumnSort("pages")}
+                  >
+                    {t("sites.col_pages")}
+                    <SortIndicator col="pages" />
+                  </button>
+                </Table.Head>
               </Table.Row>
             </Table.Header>
             <Table.Body>
               {!loaded.done ? (
                 [0, 1, 2, 3].map((i) => (
                   <Table.Row key={i}>
-                    <Table.Cell colSpan={5}>
+                    <Table.Cell colSpan={COLUMNS}>
                       <SkeletonLine className="h-6 w-full" />
                     </Table.Cell>
                   </Table.Row>
                 ))
               ) : loaded.error ? (
                 <Table.Row>
-                  <Table.Cell colSpan={5} className="py-12 text-center">
+                  <Table.Cell colSpan={COLUMNS} className="py-12 text-center">
                     <span className="text-kumo-danger">{t("common.error")}</span>
                     <span className="ml-2 text-xs text-kumo-subtle">{loaded.error}</span>
                   </Table.Cell>
                 </Table.Row>
-              ) : paged.length === 0 ? (
+              ) : loaded.sites.length === 0 ? (
                 <Table.Row>
-                  <Table.Cell colSpan={5}>
-                    <Empty size="sm" title={t("sites.empty")} />
+                  <Table.Cell colSpan={COLUMNS}>
+                    <Empty size="sm" title={query ? t("sites.empty_search") : t("sites.empty")} />
+                    {query && (
+                      <div className="flex justify-center pb-4">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            setDraftSearch("");
+                            updateParams((next) => {
+                              next.delete("q");
+                              next.delete("page");
+                            });
+                          }}
+                        >
+                          {t("sites.clear_search")}
+                        </Button>
+                      </div>
+                    )}
                   </Table.Cell>
                 </Table.Row>
               ) : (
-                paged.map((s) => {
+                loaded.sites.map((s) => {
                   const checked = selectedKeys.includes(s.site_key);
                   return (
                     <Table.Row
@@ -293,9 +627,23 @@ export default function SitesPage() {
                         onCheckedChange={() => toggle(s.site_key)}
                       />
                       <Table.Cell className="font-mono text-sm">
-                        <span className="block max-w-[36rem] truncate" title={s.site_key}>
-                          {s.site_key}
-                        </span>
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="block max-w-[32rem] truncate" title={s.site_key}>
+                            {s.site_key}
+                          </span>
+                          {s.allowed_origin && (
+                            <span
+                              className="inline-flex shrink-0 items-center text-kumo-info"
+                              title={t("sites.origin_locked", { origin: s.allowed_origin })}
+                              role="img"
+                            >
+                              <LockSimpleIcon className="size-3.5" />
+                            </span>
+                          )}
+                        </div>
+                      </Table.Cell>
+                      <Table.Cell className="hidden md:table-cell">
+                        <Sparkline values={trends[s.site_key] ?? []} width={80} height={20} />
                       </Table.Cell>
                       <Table.Cell className="text-right tabular">
                         {(s.site_pv || 0).toLocaleString()}
@@ -326,10 +674,68 @@ export default function SitesPage() {
             </Table.Body>
           </Table>
         </div>
-        <TablePager page={currentPage} totalPages={totalPages} onPageChange={setPage}>
-          {filtered.length.toLocaleString()} {t("nav.sites")}
+        <TablePager page={page} totalPages={totalPages} onPageChange={setPage}>
+          {loaded.total.toLocaleString()} {t("nav.sites")}
         </TablePager>
       </LayerCard>
+
+      {/* Always mounted, controlled by `open`. */}
+      <LayerDialog.Root
+        open={createOpen}
+        onOpenChange={(open) => {
+          if (!createBusy) {
+            setCreateOpen(open);
+            if (!open) setCreateError(null);
+          }
+        }}
+      >
+        <LayerDialog.Content size="sm">
+          <LayerDialog.Title>{t("sites.create_title")}</LayerDialog.Title>
+          <LayerDialog.Description>{t("sites.create_desc")}</LayerDialog.Description>
+          <LayerDialog.Body>
+            <form id={CREATE_SITE_FORM} onSubmit={(e) => void handleCreateSite(e)}>
+              <div className="flex flex-col gap-4">
+                <div className="flex flex-col gap-1.5">
+                  <label htmlFor="new-site-key" className="text-xs font-medium text-kumo-default">
+                    {t("sites.create_key_label")}
+                  </label>
+                  <Input
+                    id="new-site-key"
+                    className="font-mono"
+                    placeholder={t("sites.create_key_placeholder")}
+                    value={newSiteKey}
+                    onChange={(e) => setNewSiteKey(e.target.value)}
+                    disabled={createBusy}
+                    autoFocus
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <label htmlFor="new-site-origin" className="text-xs font-medium text-kumo-default">
+                    {t("sites.create_origin_label")}
+                  </label>
+                  <Input
+                    id="new-site-origin"
+                    className="font-mono"
+                    placeholder={t("sites.create_origin_placeholder")}
+                    value={newOrigin}
+                    onChange={(e) => setNewOrigin(e.target.value)}
+                    disabled={createBusy}
+                  />
+                  <Text variant="secondary" size="xs" as="p">
+                    {t("sites.create_origin_hint")}
+                  </Text>
+                </div>
+                {createError && <p className="text-xs text-kumo-danger">{createError}</p>}
+              </div>
+            </form>
+          </LayerDialog.Body>
+          <LayerDialog.Actions>
+            <LayerDialog.Action variant="primary" type="submit" form={CREATE_SITE_FORM} loading={createBusy}>
+              {t("sites.create_submit")}
+            </LayerDialog.Action>
+          </LayerDialog.Actions>
+        </LayerDialog.Content>
+      </LayerDialog.Root>
 
       <LayerDialog.Alert
         open={confirmBatch}

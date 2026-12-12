@@ -1,9 +1,9 @@
 import { CommandPalette } from "@cloudflare/kumo/components/command-palette";
 import { useKumoToastManager } from "@cloudflare/kumo/components/toast";
-import { CheckIcon, DownloadSimpleIcon, GlobeHemisphereWestIcon } from "@phosphor-icons/react";
+import { CheckIcon, DownloadSimpleIcon, FileCsvIcon, GlobeHemisphereWestIcon } from "@phosphor-icons/react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import { api, downloadExport, type SiteKey } from "~/lib/api";
+import { downloadCsv, downloadExport, listSites, type SiteKey } from "~/lib/api";
 import { setActive, useActiveConnection, useConnections } from "~/lib/connections";
 import { type DictKey, LOCALE_LIST, localeFullLabel, setLocale, useLocale, useT } from "~/lib/i18n";
 
@@ -65,7 +65,8 @@ export function CommandPaletteDialog({ open, onOpenChange }: Props) {
   // onSelect and the item's onClick both fire for a click — run each command once.
   const fired = useRef(false);
 
-  // Sites are fetched lazily, only once the palette has been opened.
+  // Sites are fetched lazily while the palette is open; queries hit server-side search
+  // so installations with >500 sites remain searchable from Cmd+K.
   useEffect(() => {
     if (!open) {
       setSearch("");
@@ -77,18 +78,24 @@ export function CommandPaletteDialog({ open, onOpenChange }: Props) {
       return;
     }
     let cancelled = false;
-    api
-      .get<SiteKey[]>("/keys?count=500")
-      .then((r) => {
-        if (!cancelled) setSites(r.data ?? []);
-      })
-      .catch(() => {
-        if (!cancelled) setSites([]);
-      });
+    const trimmed = search.trim();
+    const timer = window.setTimeout(
+      () => {
+        listSites({ search: trimmed || undefined, sort: "pv", order: "desc", count: 10 })
+          .then((r) => {
+            if (!cancelled) setSites(r.data ?? []);
+          })
+          .catch(() => {
+            if (!cancelled) setSites([]);
+          });
+      },
+      trimmed ? 120 : 0,
+    );
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
-  }, [open, activeConn]);
+  }, [open, activeConn, search]);
 
   const groups = useMemo<Group[]>(() => {
     const go = (id: string, label: DictKey, path: string, icon?: ReactNode): Command => ({
@@ -143,6 +150,20 @@ export function CommandPaletteDialog({ open, onOpenChange }: Props) {
             icon: <DownloadSimpleIcon />,
             run: () => {
               void downloadExport().catch((err: unknown) => {
+                toast.add({
+                  title: err instanceof Error ? err.message : t("common.error"),
+                  variant: "error",
+                });
+              });
+            },
+          },
+          {
+            id: "export-csv",
+            label: t("cmd.export_csv"),
+            keywords: "csv sites",
+            icon: <FileCsvIcon />,
+            run: () => {
+              void downloadCsv().catch((err: unknown) => {
                 toast.add({
                   title: err instanceof Error ? err.message : t("common.error"),
                   variant: "error",

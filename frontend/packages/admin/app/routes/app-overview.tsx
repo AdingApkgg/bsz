@@ -1,16 +1,28 @@
 import { Badge } from "@cloudflare/kumo/components/badge";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button, LinkButton } from "@cloudflare/kumo/components/button";
+import { Empty } from "@cloudflare/kumo/components/empty";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { SkeletonLine } from "@cloudflare/kumo/components/loader";
+import { Table } from "@cloudflare/kumo/components/table";
 import { Text } from "@cloudflare/kumo/components/text";
 import { type DependencyList, type ReactNode, useEffect, useMemo, useState } from "react";
-import type { MetaDescriptor } from "react-router";
+import { Link, type MetaDescriptor } from "react-router";
 import { PageHeader } from "~/components/app-shell/PageHeader";
 import { DailyTrendChart } from "~/components/charts/DailyTrendChart";
 import { PvShareDonut, type Slice } from "~/components/charts/PvShareDonut";
+import { Sparkline } from "~/components/charts/Sparkline";
 import { TopSitesBar } from "~/components/charts/TopSitesBar";
-import { api, type DailyPoint, formatTimestamp, type LogEntry, type SiteKey, type Stats } from "~/lib/api";
+import {
+  api,
+  type DailyPoint,
+  formatTimestamp,
+  type LogEntry,
+  type SiteKey,
+  type SiteTrend,
+  type Stats,
+  siteTrends,
+} from "~/lib/api";
 import { useActiveConnection } from "~/lib/connections";
 import { t, useT } from "~/lib/i18n";
 import { useAutoRefresh } from "~/lib/refresh";
@@ -20,8 +32,21 @@ export function meta(): MetaDescriptor[] {
 }
 
 const TOP_N = 10;
+const ACTIVE_SITES_LIMIT = 6;
 const RANGE_OPTIONS = [7, 30, 90] as const;
 type DayRange = (typeof RANGE_OPTIONS)[number];
+type TrendView = "chart" | "table";
+
+function pctDelta(cur: number, prev: number): number | null {
+  if (prev <= 0) return null;
+  return ((cur - prev) / prev) * 100;
+}
+
+function formatDelta(delta: number): string {
+  const rounded = Math.abs(delta) < 0.05 ? 0 : delta;
+  const sign = rounded > 0 ? "+" : "";
+  return `${sign}${rounded.toFixed(1)}%`;
+}
 
 export default function Overview() {
   const t = useT();
@@ -29,6 +54,7 @@ export default function Overview() {
   const { tick } = useAutoRefresh();
   const hasToken = Boolean(conn?.token);
   const [days, setDays] = useState<DayRange>(30);
+  const [trendView, setTrendView] = useState<TrendView>("chart");
 
   const stats = useRemote(
     () => (hasToken ? api.get<Stats>("/stats").then((r) => r.data ?? null) : Promise.resolve(null)),
@@ -37,7 +63,7 @@ export default function Overview() {
   const daily = useRemote(
     () =>
       hasToken
-        ? api.get<DailyPoint[]>(`/stats/daily?days=${days}`).then((r) => r.data ?? [])
+        ? api.get<DailyPoint[]>(`/stats/daily?days=${days * 2}`).then((r) => r.data ?? [])
         : Promise.resolve([]),
     [conn?.id, conn?.baseUrl, hasToken, days, tick],
   );
@@ -50,6 +76,42 @@ export default function Overview() {
       hasToken ? api.get<LogEntry[]>("/logs?page=1&size=8").then((r) => r.data ?? []) : Promise.resolve([]),
     [conn?.id, conn?.baseUrl, hasToken, tick],
   );
+  const trends = useRemote<SiteTrend[]>(
+    () => (hasToken ? siteTrends(7, 10) : Promise.resolve([])),
+    [conn?.id, conn?.baseUrl, hasToken, tick],
+  );
+
+  const period = useMemo(() => {
+    const all = daily.data ?? [];
+    const splitIndex = Math.max(0, all.length - days);
+    const previous = all.slice(0, splitIndex);
+    const current = all.slice(splitIndex);
+    const currentPv = current.reduce((sum, p) => sum + p.pv, 0);
+    const currentUv = current.reduce((sum, p) => sum + p.uv, 0);
+    const prevPv = previous.reduce((sum, p) => sum + p.pv, 0);
+    const prevUv = previous.reduce((sum, p) => sum + p.uv, 0);
+    const avgDailyPv = current.length > 0 ? Math.round(currentPv / current.length) : 0;
+    return {
+      current,
+      currentReversed: [...current].reverse(),
+      currentPv,
+      currentUv,
+      avgDailyPv,
+      pvDelta: pctDelta(currentPv, prevPv),
+      uvDelta: pctDelta(currentUv, prevUv),
+    };
+  }, [daily.data, days]);
+
+  const activeSites = useMemo(() => {
+    return (trends.data ?? [])
+      .map((row) => ({
+        ...row,
+        pv7d: row.pv.reduce((sum, v) => sum + v, 0),
+      }))
+      .filter((row) => row.pv7d > 0)
+      .sort((a, b) => b.pv7d - a.pv7d)
+      .slice(0, ACTIVE_SITES_LIMIT);
+  }, [trends.data]);
 
   const top = useMemo(
     () => [...(keys.data ?? [])].sort((a, b) => b.site_pv - a.site_pv).slice(0, TOP_N),
@@ -110,31 +172,118 @@ export default function Overview() {
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <StatTile label={t("overview.sites")} value={stats.data?.total_sites} loading={stats.loading} />
         <StatTile label={t("overview.pages")} value={stats.data?.total_pages} loading={stats.loading} />
-        <StatTile label={t("overview.total_pv")} value={stats.data?.total_site_pv} loading={stats.loading} />
-        <StatTile label={t("overview.total_uv")} value={stats.data?.total_site_uv} loading={stats.loading} />
+        <StatTile
+          label={t("overview.total_pv")}
+          value={stats.data?.total_site_pv}
+          loading={stats.loading}
+          period={
+            !daily.loading && period.current.length > 0 ? (
+              <PeriodContext
+                label={t("overview.period_window", {
+                  days,
+                  value: period.currentPv.toLocaleString(),
+                })}
+                delta={period.pvDelta}
+              />
+            ) : undefined
+          }
+        />
+        <StatTile
+          label={t("overview.total_uv")}
+          value={stats.data?.total_site_uv}
+          loading={stats.loading}
+          period={
+            !daily.loading && period.current.length > 0 ? (
+              <PeriodContext
+                label={t("overview.period_window", {
+                  days,
+                  value: period.currentUv.toLocaleString(),
+                })}
+                delta={period.uvDelta}
+              />
+            ) : undefined
+          }
+        />
       </div>
 
       <LayerCard className="px-5 py-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <Text variant="heading" as="h2">
-            {t("overview.daily_trend")}
-          </Text>
-          <div className="flex items-center gap-1">
-            {RANGE_OPTIONS.map((n) => (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+            <Text variant="heading" as="h2">
+              {t("overview.daily_trend")}
+            </Text>
+            {!daily.loading && period.current.length > 0 && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-kumo-subtle tabular">
+                <span>{t("overview.window_pv", { value: period.currentPv.toLocaleString() })}</span>
+                <span>{t("overview.window_uv", { value: period.currentUv.toLocaleString() })}</span>
+                <span>{t("overview.daily_avg_pv", { value: period.avgDailyPv.toLocaleString() })}</span>
+              </div>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1">
+              {RANGE_OPTIONS.map((n) => (
+                <Button
+                  key={n}
+                  size="sm"
+                  variant={days === n ? "secondary" : "ghost"}
+                  onClick={() => setDays(n)}
+                >
+                  {t(`trend.days_${n}` as const)}
+                </Button>
+              ))}
+            </div>
+            <div className="h-4 w-px bg-kumo-line" aria-hidden="true" />
+            <div className="flex items-center gap-1">
               <Button
-                key={n}
                 size="sm"
-                variant={days === n ? "secondary" : "ghost"}
-                onClick={() => setDays(n)}
+                variant={trendView === "chart" ? "secondary" : "ghost"}
+                onClick={() => setTrendView("chart")}
               >
-                {t(`trend.days_${n}` as const)}
+                {t("overview.view_chart")}
               </Button>
-            ))}
+              <Button
+                size="sm"
+                variant={trendView === "table" ? "secondary" : "ghost"}
+                onClick={() => setTrendView("table")}
+              >
+                {t("overview.view_table")}
+              </Button>
+            </div>
           </div>
         </div>
         <div className="mt-4">
-          {daily.data && daily.data.length > 0 ? (
-            <DailyTrendChart points={daily.data} label={t("overview.daily_trend")} />
+          {period.current.length > 0 ? (
+            trendView === "chart" ? (
+              <DailyTrendChart points={period.current} label={t("overview.daily_trend")} />
+            ) : (
+              <div className="max-h-[260px] overflow-y-auto rounded-md border border-kumo-line">
+                <Table>
+                  <Table.Header className="sticky top-0 z-10 bg-kumo-base">
+                    <Table.Row>
+                      <Table.Head className="whitespace-nowrap">{t("overview.col_day")}</Table.Head>
+                      <Table.Head className="whitespace-nowrap text-right">{t("overview.col_pv")}</Table.Head>
+                      <Table.Head className="whitespace-nowrap text-right">{t("overview.col_uv")}</Table.Head>
+                    </Table.Row>
+                  </Table.Header>
+                  <Table.Body>
+                    {period.currentReversed.map((point) => (
+                      <Table.Row key={point.day}>
+                        <Table.Cell className="whitespace-nowrap font-mono text-xs text-kumo-default tabular">
+                          {point.day}
+                        </Table.Cell>
+                        <Table.Cell className="whitespace-nowrap text-right text-sm text-kumo-default tabular">
+                          {point.pv.toLocaleString()}
+                        </Table.Cell>
+                        <Table.Cell className="whitespace-nowrap text-right text-sm text-kumo-subtle tabular">
+                          {point.uv.toLocaleString()}
+                        </Table.Cell>
+                      </Table.Row>
+                    ))}
+                  </Table.Body>
+                </Table>
+              </div>
+            )
           ) : (
             <ChartPlaceholder loading={daily.loading} />
           )}
@@ -158,51 +307,126 @@ export default function Overview() {
         </ChartCard>
       </div>
 
-      <LayerCard className="px-5 py-4">
-        <Text variant="heading" as="h2">
-          {t("overview.recent_activity")}
-        </Text>
-        <div className="mt-3">
-          {logs.loading ? (
-            <div className="flex flex-col gap-3">
-              <SkeletonLine className="h-5 w-full" />
-              <SkeletonLine className="h-5 w-2/3" />
-            </div>
-          ) : logs.error ? (
-            <Text variant="error" as="p">
-              {logs.error}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <LayerCard className="px-5 py-4">
+          <div className="flex items-baseline justify-between gap-2">
+            <Text variant="heading" as="h2">
+              {t("overview.active_sites_7d")}
             </Text>
-          ) : logs.data && logs.data.length > 0 ? (
-            <ul className="divide-y divide-kumo-hairline">
-              {logs.data.map((log) => (
-                <li key={log.id} className="flex items-center gap-3 py-2 text-sm">
-                  <Badge variant="secondary">{log.action}</Badge>
-                  <span
-                    className="min-w-0 flex-1 truncate font-mono text-xs text-kumo-subtle"
-                    title={log.detail}
-                  >
-                    {log.detail}
-                  </span>
-                  <span className="text-xs text-kumo-subtle tabular" title={log.timestamp}>
-                    {formatTimestamp(log.timestamp)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <div className="py-4 text-center">
-              <Text variant="secondary" as="p">
-                {t("overview.no_activity")}
+            <span className="text-xs text-kumo-subtle">{t("overview.pv_7d")}</span>
+          </div>
+          <div className="mt-3">
+            {trends.loading ? (
+              <div className="flex flex-col gap-3">
+                <SkeletonLine className="h-5 w-full" />
+                <SkeletonLine className="h-5 w-5/6" />
+                <SkeletonLine className="h-5 w-2/3" />
+              </div>
+            ) : trends.error ? (
+              <Text variant="error" as="p">
+                {trends.error}
               </Text>
-            </div>
-          )}
-        </div>
-      </LayerCard>
+            ) : activeSites.length > 0 ? (
+              <ul className="divide-y divide-kumo-hairline">
+                {activeSites.map((row) => (
+                  <li key={row.site_key} className="flex items-center gap-3 py-2 text-sm">
+                    <Link
+                      to={`/app/sites/${encodeURIComponent(row.site_key)}`}
+                      className="min-w-0 flex-1 truncate font-mono text-xs text-kumo-default hover:underline"
+                      title={row.site_key}
+                    >
+                      {row.site_key}
+                    </Link>
+                    <Sparkline
+                      values={row.pv}
+                      width={84}
+                      height={22}
+                      label={`${row.site_key} ${t("overview.pv_7d")}`}
+                      className="shrink-0"
+                    />
+                    <span className="w-16 shrink-0 text-right text-xs font-medium text-kumo-default tabular">
+                      {row.pv7d.toLocaleString()}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <Empty size="sm" title={t("overview.active_sites_empty")} />
+            )}
+          </div>
+        </LayerCard>
+
+        <LayerCard className="px-5 py-4">
+          <Text variant="heading" as="h2">
+            {t("overview.recent_activity")}
+          </Text>
+          <div className="mt-3">
+            {logs.loading ? (
+              <div className="flex flex-col gap-3">
+                <SkeletonLine className="h-5 w-full" />
+                <SkeletonLine className="h-5 w-2/3" />
+              </div>
+            ) : logs.error ? (
+              <Text variant="error" as="p">
+                {logs.error}
+              </Text>
+            ) : logs.data && logs.data.length > 0 ? (
+              <ul className="divide-y divide-kumo-hairline">
+                {logs.data.map((log) => (
+                  <li key={log.id} className="flex items-center gap-3 py-2 text-sm">
+                    <Badge variant="secondary">{log.action}</Badge>
+                    <span
+                      className="min-w-0 flex-1 truncate font-mono text-xs text-kumo-subtle"
+                      title={log.detail}
+                    >
+                      {log.detail}
+                    </span>
+                    <span className="text-xs text-kumo-subtle tabular" title={log.timestamp}>
+                      {formatTimestamp(log.timestamp)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <div className="py-4 text-center">
+                <Text variant="secondary" as="p">
+                  {t("overview.no_activity")}
+                </Text>
+              </div>
+            )}
+          </div>
+        </LayerCard>
+      </div>
     </div>
   );
 }
 
-function StatTile({ label, value, loading }: { label: string; value: number | undefined; loading: boolean }) {
+function PeriodContext({ label, delta }: { label: string; delta: number | null }) {
+  const deltaClass =
+    delta == null || Math.abs(delta) < 0.05
+      ? "text-kumo-subtle"
+      : delta > 0
+        ? "text-kumo-success"
+        : "text-kumo-danger";
+  return (
+    <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular">
+      <span className="text-kumo-subtle">{label}</span>
+      {delta != null && <span className={`font-medium ${deltaClass}`}>{formatDelta(delta)}</span>}
+    </div>
+  );
+}
+
+function StatTile({
+  label,
+  value,
+  loading,
+  period,
+}: {
+  label: string;
+  value: number | undefined;
+  loading: boolean;
+  period?: ReactNode;
+}) {
   return (
     <LayerCard className="px-4 py-3">
       {loading ? (
@@ -217,6 +441,7 @@ function StatTile({ label, value, loading }: { label: string; value: number | un
           {label}
         </Text>
       </div>
+      {period}
     </LayerCard>
   );
 }
