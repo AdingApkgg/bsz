@@ -259,7 +259,7 @@ pub async fn rename(
 
     counters::move_site(&st, &p.old_key, &p.new_key, &pairs).await?;
     if let Err(e) = pg::rename_site(&st.pg, &p.old_key, &p.new_key).await {
-        // Put Redis back the way it was; PostgreSQL never changed.
+        // Put Valkey back the way it was; PostgreSQL never changed.
         let back: Vec<(String, String)> =
             pairs.iter().map(|(o, n)| (n.clone(), o.clone())).collect();
         if let Err(e2) = counters::move_site(&st, &p.new_key, &p.old_key, &back).await {

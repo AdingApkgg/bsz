@@ -4,7 +4,7 @@
 
 [Unit]
 Description=Busuanzi Visitor Statistics
-After=network-online.target postgresql.service redis-server.service
+After=network-online.target postgresql.service valkey-server.service
 Wants=network-online.target
 
 [Service]
@@ -19,7 +19,7 @@ RestartSec=5
 # Environment variables (or put them in /opt/bsz/.env)
 Environment=BIND=127.0.0.1:12700
 Environment=DATABASE_URL=postgres://bsz:change-me@127.0.0.1:5432/bsz
-Environment=REDIS_URL=redis://127.0.0.1:6379
+Environment=VALKEY_URL=valkey://127.0.0.1:6379
 # Leave empty to skip mounting /api/admin/* (public counting API still works).
 Environment=ADMIN_TOKEN=
 Environment=STATS_TZ=+08:00

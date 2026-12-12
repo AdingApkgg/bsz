@@ -2,7 +2,7 @@
 
 > A minimal, drop-in visitor counter compatible with the original
 > busuanzi.ibruce.info script. Rust + Axum backend backed by
-> PostgreSQL and Redis, with an optional pluggable web dashboard.
+> PostgreSQL and Valkey, with an optional pluggable web dashboard.
 > Decoupled architecture: ship just the backend, or pair it with
 > the bundled React admin SPA via Docker Compose + Caddy.
 
@@ -70,9 +70,9 @@ the original busuanzi service, so existing client snippets keep working.
 
 - Fast Rust + Axum HTTP server with built-in per-IP rate limiting and
   optional per-site Allowed-Origin checks.
-- Redis hot path: atomic PV counters and HyperLogLog UV deduplication
+- Valkey hot path: atomic PV counters and HyperLogLog UV deduplication
   (bounded memory per site, safe for multi-instance deployments).
-- PostgreSQL durable storage: periodic flush from Redis, daily PV/UV
+- PostgreSQL durable storage: periodic flush from Valkey, daily PV/UV
   aggregates, and audit logs.
 - Docker Compose + Caddy deployment out of the box.
 - Drop-in compatibility with the original busuanzi `busuanziId` cookie.
@@ -240,7 +240,7 @@ fetch("<your-backend>/api", {
 ## Stack
 
 - Rust + Axum (HTTP server)
-- Redis (real-time PV/UV counters & HyperLogLog deduplication)
+- Valkey (real-time PV/UV counters & HyperLogLog deduplication)
 - PostgreSQL (durable storage, daily rollups & operation logs)
 - Tokio (async runtime)
 - Optional admin SPA: React Router + Kumo UI, gated behind
@@ -264,7 +264,7 @@ fetch("<your-backend>/api", {
   `pageKey` is pinned to `${location.origin}/`, so all three locale
   routes share one thread.
 - The recommended deployment uses `deploy/docker-compose.yml`
-  (PostgreSQL 19 + Redis 8 + busuanzi backend + Caddy serving the
+  (PostgreSQL 19 + Valkey 9 + busuanzi backend + Caddy serving the
   static landing and `/dash` admin SPA). Standalone binaries are also
   published on GitHub Releases and GHCR.
 

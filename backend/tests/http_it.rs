@@ -958,7 +958,7 @@ async fn logs_filter_actions_and_info() {
         .unwrap();
     assert!(!info_resp.contains(TOKEN));
     assert!(!info_resp.contains("database_url"));
-    assert!(!info_resp.contains("redis_url"));
+    assert!(!info_resp.contains("valkey_url"));
     assert!(!info_resp.contains("admin_token"));
     let info: Value = serde_json::from_str(&info_resp).unwrap();
     assert_eq!(info["success"], true);

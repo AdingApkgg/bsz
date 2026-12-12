@@ -1,4 +1,4 @@
-//! Store behaviour against real PostgreSQL and Redis.
+//! Store behaviour against real PostgreSQL and Valkey.
 
 mod common;
 
@@ -48,7 +48,7 @@ async fn hits_are_counted_and_flushed() {
 }
 
 #[tokio::test]
-async fn reconcile_repairs_redis_from_postgres() {
+async fn reconcile_repairs_valkey_from_postgres() {
     let _g = SERIAL.lock().await;
     let st = store().await;
     reset(&st).await;
@@ -59,8 +59,8 @@ async fn reconcile_repairs_redis_from_postgres() {
     flush::flush_dirty(&st).await.unwrap();
     let ks = st.keys.clone();
 
-    // Redis loses the counters: they come back from PostgreSQL.
-    let mut con = st.redis.clone();
+    // Valkey loses the counters: they come back from PostgreSQL.
+    let mut con = st.valkey.clone();
     redis::cmd("DEL")
         .arg(ks.site_pv("r.test"))
         .arg(ks.site_uv("r.test"))
@@ -71,7 +71,7 @@ async fn reconcile_repairs_redis_from_postgres() {
     let got = counters::get(&st, "r.test", "r.test:/").await.unwrap();
     assert_eq!((got.site_pv, got.site_uv), (3, 2));
 
-    // Redis fell behind (a stale replica, a partial restore): PostgreSQL is added on top.
+    // Valkey fell behind (a stale replica, a partial restore): PostgreSQL is added on top.
     counters::set_site_pv(&st, "r.test", 1).await.unwrap();
     flush::reconcile(&st, &[st.today()]).await.unwrap();
     let got = counters::get(&st, "r.test", "r.test:/").await.unwrap();
@@ -238,7 +238,7 @@ async fn day_rollover_prunes_old_keys_and_snapshots_the_hll() {
     let old = day::shift_days(&today, -3).unwrap();
     pg::meta_set(&st.pg, pg::LAST_ROLLOVER, &old).await.unwrap();
     let ks = st.keys.clone();
-    let mut con = st.redis.clone();
+    let mut con = st.valkey.clone();
     redis::cmd("INCR")
         .arg(ks.site_day_pv("d.test", &old))
         .query_async::<i64>(&mut con)
@@ -247,8 +247,8 @@ async fn day_rollover_prunes_old_keys_and_snapshots_the_hll() {
 
     flush::housekeeping(&st).await.unwrap();
 
-    assert_eq!(redis_int(&st, &ks.site_day_pv("d.test", &old)).await, 0);
-    assert!(redis_int(&st, &ks.site_day_pv("d.test", &today)).await >= 1);
+    assert_eq!(valkey_int(&st, &ks.site_day_pv("d.test", &old)).await, 0);
+    assert!(valkey_int(&st, &ks.site_day_pv("d.test", &today)).await >= 1);
     assert_eq!(
         pg::meta_get(&st.pg, pg::LAST_ROLLOVER)
             .await
@@ -264,7 +264,7 @@ async fn day_rollover_prunes_old_keys_and_snapshots_the_hll() {
 
     // Running twice the same day is a no-op.
     flush::housekeeping(&st).await.unwrap();
-    assert!(redis_int(&st, &ks.site_day_pv("d.test", &today)).await >= 1);
+    assert!(valkey_int(&st, &ks.site_day_pv("d.test", &today)).await >= 1);
 }
 
 #[tokio::test]
@@ -284,7 +284,7 @@ async fn deletes_remove_rows_and_keys() {
     pg::delete_page(&st.pg, "x.test", "x.test:/p")
         .await
         .unwrap();
-    assert_eq!(redis_int(&st, &ks.page_pv("x.test", "x.test:/p")).await, 0);
+    assert_eq!(valkey_int(&st, &ks.page_pv("x.test", "x.test:/p")).await, 0);
     assert!(pg::pages_by_keys(&st.pg, &["x.test:/p".into()])
         .await
         .unwrap()
@@ -294,11 +294,11 @@ async fn deletes_remove_rows_and_keys() {
         .await
         .unwrap();
     pg::delete_site(&st.pg, "x.test").await.unwrap();
-    assert_eq!(redis_int(&st, &ks.site_pv("x.test")).await, 0);
+    assert_eq!(valkey_int(&st, &ks.site_pv("x.test")).await, 0);
     assert_eq!(site_row(&st, "x.test").await, None);
     assert!(pg::all_page_keys(&st.pg).await.unwrap().is_empty());
 
-    // A key must be safe before it ends up in a Redis key name.
+    // A key must be safe before it ends up in a Valkey key name.
     assert!(keys::valid_site_key("example.com"));
     assert!(!keys::valid_site_key("a{b}"));
     assert!(!keys::valid_site_key(""));

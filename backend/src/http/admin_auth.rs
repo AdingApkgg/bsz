@@ -118,7 +118,7 @@ pub async fn admin_auth(
     let is_sse = req.method() == Method::GET && req.uri().path().ends_with("/sync");
     if is_sse {
         if let Some(ticket) = query_value(req.uri().query(), "ticket") {
-            let mut con = st.redis.clone();
+            let mut con = st.valkey.clone();
             let valid = match redis::cmd("GETDEL")
                 .arg(st.keys.ticket(&ticket))
                 .query_async::<Option<String>>(&mut con)

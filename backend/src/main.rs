@@ -75,7 +75,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         "busuanzi-rs listening"
     );
 
-    // Make Redis whole before serving and on every tick: Redis must never be behind PostgreSQL.
+    // Make Valkey whole before serving and on every tick: Valkey must never be behind PostgreSQL.
     if let Err(e) = flush::reconcile(&st, &[st.today()]).await {
         tracing::error!("startup reconcile failed: {e}");
     }

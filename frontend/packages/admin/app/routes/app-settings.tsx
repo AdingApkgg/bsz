@@ -270,7 +270,7 @@ function SystemStatusCard() {
           value: t("settings.system_log_retention_value", { n: info.log_retention_days }),
           mono: false,
         },
-        { label: t("settings.system_redis_prefix"), value: info.redis_prefix, mono: true },
+        { label: t("settings.system_valkey_prefix"), value: info.valkey_prefix, mono: true },
       ]
     : [];
 

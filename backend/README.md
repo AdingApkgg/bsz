@@ -2,7 +2,7 @@
 
 **简体中文** · [English](README.en.md) · [日本語](README.ja.md)
 
-Rust + Axum 后端，使用 **Redis** 承担实时计数与 HyperLogLog UV 去重、**PostgreSQL** 承担持久化、按日趋势与操作日志，提供：
+Rust + Axum 后端，使用 **Valkey** 承担实时计数与 HyperLogLog UV 去重、**PostgreSQL** 承担持久化、按日趋势与操作日志，提供：
 
 - 公开统计 API（`POST /api`, `GET /api`, `PUT /api`, `GET /ping`, `GET /`）
 - 可选 Admin API（`/api/admin/*`），仅当 `ADMIN_TOKEN` 非空时挂载
@@ -11,23 +11,23 @@ Rust + Axum 后端，使用 **Redis** 承担实时计数与 HyperLogLog UV 去�
 ## 快速开始
 
 ```bash
-# 启动依赖（PostgreSQL + Redis）
+# 启动依赖（PostgreSQL + Valkey）
 docker run -d --name bsz-pg -e POSTGRES_USER=bsz -e POSTGRES_PASSWORD=bsz -e POSTGRES_DB=bsz -p 5432:5432 postgres:19-alpine
-docker run -d --name bsz-redis -p 6379:6379 redis:8-alpine redis-server --appendonly yes --appendfsync everysec
+docker run -d --name bsz-valkey -p 6379:6379 valkey/valkey:9-alpine valkey-server --appendonly yes --appendfsync everysec
 
 # 仅启用统计 API
 DATABASE_URL=postgres://bsz:bsz@127.0.0.1:5432/bsz \
-REDIS_URL=redis://127.0.0.1:6379 \
+VALKEY_URL=valkey://127.0.0.1:6379 \
   cargo run
 
 # 启用 Admin API
 DATABASE_URL=postgres://bsz:bsz@127.0.0.1:5432/bsz \
-REDIS_URL=redis://127.0.0.1:6379 \
+VALKEY_URL=valkey://127.0.0.1:6379 \
 ADMIN_TOKEN=$(openssl rand -hex 16) \
   cargo run
 ```
 
-启动时会自动执行 `migrations/` 中的 PostgreSQL 建表迁移，并从数据库向 Redis 补齐当天计数器。
+启动时会自动执行 `migrations/` 中的 PostgreSQL 建表迁移，并从数据库向 Valkey 补齐当天计数器。
 
 ## 环境变量
 
@@ -36,11 +36,11 @@ ADMIN_TOKEN=$(openssl rand -hex 16) \
 | `BIND` | 完整监听地址（如 `127.0.0.1:12700`）；设了就优先于 `PORT` | `0.0.0.0:<PORT>` |
 | `PORT` | 监听端口 | `12700` |
 | `DATABASE_URL` | PostgreSQL 连接串 | **必填** |
-| `REDIS_URL` | Redis 连接串 | `redis://127.0.0.1:6379` |
-| `REDIS_PREFIX` | Redis 键名前缀（多实例共用 Redis 时隔离） | `bsz` |
+| `VALKEY_URL` | Valkey 连接串 | `valkey://127.0.0.1:6379` |
+| `VALKEY_PREFIX` | Valkey 键名前缀（多实例共用 Valkey 时隔离） | `bsz` |
 | `ADMIN_TOKEN` | 非空时挂载 `/api/admin/*`（恒定时间比对） | _（空 → 不挂载）_ |
 | `FLUSH_INTERVAL_MS` | 脏计数刷写回 PostgreSQL 的周期（毫秒） | `2000` |
-| `RECONCILE_INTERVAL_SECS` | Redis ↔ PostgreSQL 周期对账间隔（秒） | `3600` |
+| `RECONCILE_INTERVAL_SECS` | Valkey ↔ PostgreSQL 周期对账间隔（秒） | `3600` |
 | `STATS_TZ` | 按日统计分界时区（固定偏移，如 `+08:00` / `Z`） | `+08:00` |
 | `RATE_LIMIT` | 公开 `/api` 单 IP 每 10 秒最大请求数（`0` 关闭） | `120` |
 | `MAX_BODY_SIZE` | 导入 / 上传体积上限（如 `100MB`） | `100MB` |
@@ -98,7 +98,7 @@ curl http://localhost:12700/ping
 | POST | `/api/admin/keys/update` | 编辑站点 PV / UV |
 | POST | `/api/admin/keys/origin` | 设置或清除站点 `allowed_origin` |
 | POST | `/api/admin/keys/rename` | 重命名站点 |
-| POST | `/api/admin/keys/merge` | 合并站点（Redis HLL + 页面 + 日汇总） |
+| POST | `/api/admin/keys/merge` | 合并站点（Valkey HLL + 页面 + 日汇总） |
 | DELETE | `/api/admin/keys?site_key=...` | 删除站点（带 `page_key` 时仅删除页面） |
 | POST | `/api/admin/keys/batch-delete` | 批量删除站点 |
 | GET | `/api/admin/pages?site_key=...&search=&sort=&order=&cursor=&count=N` | 列出页面（`search` 匹配路径；`sort` 取 `pv` / `path`） |
@@ -119,9 +119,10 @@ curl http://localhost:12700/ping
 
 ## 数据架构与持久化
 
-- **Redis（热路径）**：单次 `POST /api` 用原子 pipeline 完成 `INCR` + `PFADD`（访客标识用固定密钥 `SipHasher13(0, 0)` 哈希），以及当天按日计数；展示 UV = `uv_base + PFCOUNT(hll)`。推荐开启 `appendonly yes --appendfsync everysec`。
+- **Valkey（热路径）**：单次 `POST /api` 用原子 pipeline 完成 `INCR` + `PFADD`（访客标识用固定密钥 `SipHasher13(0, 0)` 哈希），以及当天按日计数；展示 UV = `uv_base + PFCOUNT(hll)`。推荐开启 `appendonly yes --appendfsync everysec`。
 - **PostgreSQL（冷存储与查询）**：后台每 `FLUSH_INTERVAL_MS`（默认 2 秒）批量 UPSERT 脏站点/页面及当日汇总，优雅停机（SIGINT/SIGTERM）会先刷完最后一轮；每小时对账一次，跨日时把 HLL `DUMP` 落入 `sites.uv_hll` 并清理过期日键与旧日志。
-- **Redis 重启或丢数据恢复**：启动与周期对账会自动从 PostgreSQL 恢复计数基线和 `uv_hll`；若 Redis 已有更高值则保留较大值。
+- **Valkey 重启或丢数据恢复**：启动与周期对账会自动从 PostgreSQL 恢复计数基线和 `uv_hll`；若 Valkey 已有更高值则保留较大值。
+- **客户端**：Rust 侧用的是 `redis` crate（RESP 协议，原生识别 `valkey://` 连接串）。Redis 7.2+ 也能连，但默认镜像、Compose 与文档都以 Valkey 为准。
 
 ## 从旧版 SQLite (`data.db`) 迁移
 
@@ -129,7 +130,7 @@ curl http://localhost:12700/ping
 # 先试跑检查数据量与摘要
 busuanzi-rs migrate-sqlite /path/to/data.db --dry-run
 
-# 导入站点、页面与访客哈希（写入 Redis HLL 并计算 uv_base，保持老访客去重与总 UV 连续）
+# 导入站点、页面与访客哈希（写入 Valkey HLL 并计算 uv_base，保持老访客去重与总 UV 连续）
 busuanzi-rs migrate-sqlite /path/to/data.db
 
 # 如不需要导入访客哈希，可跳过（仅迁移计数）
@@ -149,8 +150,8 @@ busuanzi-rs migrate-sqlite /path/to/data.db --skip-visitors
 # 单测（不依赖外部服务）
 cargo test --lib
 
-# 全量测试（单测 + PostgreSQL/Redis 集成测试；会 TRUNCATE 测试库）
+# 全量测试（单测 + PostgreSQL/Valkey 集成测试；会 TRUNCATE 测试库）
 TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/bsz_test \
-TEST_REDIS_URL=redis://127.0.0.1:6379 \
+TEST_VALKEY_URL=valkey://127.0.0.1:6379 \
   cargo test --locked
 ```

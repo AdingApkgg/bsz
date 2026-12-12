@@ -13,10 +13,10 @@ pub struct Config {
     pub bind: SocketAddr,
     /// PostgreSQL, e.g. `postgres://user:pass@host:5432/busuanzi`.
     pub database_url: String,
-    /// Redis, e.g. `redis://host:6379`. Must be persistent: run it with AOF everysec.
-    pub redis_url: String,
-    /// Namespace for every Redis key of this deployment.
-    pub redis_prefix: String,
+    /// Valkey, e.g. `valkey://host:6379`. Must be persistent: run it with AOF everysec.
+    pub valkey_url: String,
+    /// Namespace for every Valkey key of this deployment.
+    pub valkey_prefix: String,
     /// When empty, /api/admin/* routes are not mounted at all.
     pub admin_token: String,
     pub flush_interval: Duration,
@@ -51,15 +51,15 @@ impl Config {
 
         let database_url =
             env::var("DATABASE_URL").map_err(|_| "DATABASE_URL is required".to_string())?;
-        let redis_url =
-            env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379".to_string());
+        let valkey_url =
+            env::var("VALKEY_URL").unwrap_or_else(|_| "valkey://127.0.0.1:6379".to_string());
         let admin_token = env::var("ADMIN_TOKEN").unwrap_or_default();
 
         Ok(Config {
             bind,
             database_url,
-            redis_url,
-            redis_prefix: env::var("REDIS_PREFIX").unwrap_or_else(|_| "bsz".to_string()),
+            valkey_url,
+            valkey_prefix: env::var("VALKEY_PREFIX").unwrap_or_else(|_| "bsz".to_string()),
             admin_token,
             flush_interval: Duration::from_millis(env_u64("FLUSH_INTERVAL_MS", 2000)?.max(100)),
             reconcile_interval: Duration::from_secs(

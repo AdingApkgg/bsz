@@ -123,7 +123,7 @@ pub async fn store_stats(
     page_pv: u64,
 ) -> AppResult<()> {
     let ks = &st.keys;
-    let mut con = st.redis.clone();
+    let mut con = st.valkey.clone();
     let vals: Vec<redis::Value> = redis::pipe()
         .cmd("GET")
         .arg(ks.site_pv(site))

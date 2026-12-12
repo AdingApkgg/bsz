@@ -85,7 +85,7 @@ fn healthcheck_url() -> String {
     format!("http://127.0.0.1:{}/ping", port.trim())
 }
 
-/// Import a legacy SQLite `data.db` into the configured PostgreSQL + Redis.
+/// Import a legacy SQLite `data.db` into the configured PostgreSQL + Valkey.
 pub async fn migrate_sqlite(
     st: Arc<Store>,
     path: String,

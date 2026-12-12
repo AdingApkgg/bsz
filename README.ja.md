@@ -5,7 +5,7 @@
 
 [简体中文](README.md) · [English](README.en.md) · **日本語**
 
-本家 busuanzi 互換のシンプルなセルフホスト型訪問者カウンターです。Rust + Axum バックエンドは Redis でリアルタイム集計と HyperLogLog による UV 重複排除を行い、PostgreSQL に永続化と日別推移を保存します。フロントエンドは紹介ページと管理ダッシュボードに分かれており、Docker Compose + Caddy でまとめてデプロイできます。
+本家 busuanzi 互換のシンプルなセルフホスト型訪問者カウンターです。Rust + Axum バックエンドは Valkey でリアルタイム集計と HyperLogLog による UV 重複排除を行い、PostgreSQL に永続化と日別推移を保存します。フロントエンドは紹介ページと管理ダッシュボードに分かれており、Docker Compose + Caddy でまとめてデプロイできます。
 
 ![スクリーンショット](screenshot.avif)
 
@@ -22,13 +22,13 @@
 ```
 
 backend / landing / admin は**完全に分離**されています：
-- **backend**：PostgreSQL + Redis を使う JSON API。複数インスタンス構成にも対応
+- **backend**：PostgreSQL + Valkey を使う JSON API。複数インスタンス構成にも対応
 - **landing**：静的紹介ページ + 導入ガイド + コンソールへの導線。admin なしでも動作
 - **admin**：管理ダッシュボード（概要、日別推移、サイト・ページ編集、許可オリジン設定、JSON スナップショット入出力、Sitemap 同期、操作ログ）。`ADMIN_TOKEN` 設定時のみマウント
 
 ## Docker Compose デプロイ（推奨）
 
-`deploy/` には PostgreSQL 19 + Redis 8（AOF everysec）+ Rust バックエンド + Caddy（紹介ページ・`/dash/` 管理画面・`/api` リバースプロキシ）が一式含まれます：
+`deploy/` には PostgreSQL 19 + Valkey 9（AOF everysec）+ Rust バックエンド + Caddy（紹介ページ・`/dash/` 管理画面・`/api` リバースプロキシ）が一式含まれます：
 
 ```bash
 cd deploy
@@ -40,7 +40,7 @@ Caddy で直接 HTTPS を終端する場合は `.env` に `CADDY_SITE=bsz.exampl
 
 ### 旧 SQLite (`data.db`) からの移行
 
-v0.3 には移行用 CLI が組み込まれており、サイト・ページおよび過去の訪問者ハッシュ（Redis HLL と `uv_base` に反映し、既存訪問者の重複カウントを防ぎつつ UV を連続維持）を一括インポートできます：
+v0.3 には移行用 CLI が組み込まれており、サイト・ページおよび過去の訪問者ハッシュ（Valkey HLL と `uv_base` に反映し、既存訪問者の重複カウントを防ぎつつ UV を連続維持）を一括インポートできます：
 
 ```bash
 # まずドライラン（書き込みなし）
@@ -57,14 +57,14 @@ docker compose run --rm -v /path/to/data.db:/tmp/data.db:ro \
 ## ローカル開発
 
 ```bash
-# 1. PostgreSQL と Redis を起動（例：Docker）
+# 1. PostgreSQL と Valkey を起動（例：Docker）
 docker run -d --name bsz-pg -e POSTGRES_USER=bsz -e POSTGRES_PASSWORD=bsz -e POSTGRES_DB=bsz -p 5432:5432 postgres:19-alpine
-docker run -d --name bsz-redis -p 6379:6379 redis:8-alpine redis-server --appendonly yes --appendfsync everysec
+docker run -d --name bsz-valkey -p 6379:6379 valkey/valkey:9-alpine valkey-server --appendonly yes --appendfsync everysec
 
 # 2. バックエンドを起動
 cd backend && \
   DATABASE_URL=postgres://bsz:bsz@127.0.0.1:5432/bsz \
-  REDIS_URL=redis://127.0.0.1:6379 \
+  VALKEY_URL=valkey://127.0.0.1:6379 \
   ADMIN_TOKEN=test-token cargo run
 
 # 3. landing を起動
@@ -96,7 +96,7 @@ Caddy 一体型だけでなく、各モジュールを別々にデプロイす�
 | backend | `ghcr.io/adingapkgg/bsz` または Release バイナリ | Docker Compose / VPS + Caddy |
 
 詳細：
-- [バックエンドのドキュメント](backend/README.ja.md) — 環境変数、PostgreSQL/Redis 構成、API 仕様、Caddy、systemd
+- [バックエンドのドキュメント](backend/README.ja.md) — 環境変数、PostgreSQL/Valkey 構成、API 仕様、Caddy、systemd
 - [Landing のドキュメント](frontend/packages/landing/README.md) — 静的ビルドと SEO
 - [Admin のドキュメント](frontend/packages/admin/README.md) — 管理画面のデプロイと接続設定
 

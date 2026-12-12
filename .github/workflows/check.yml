@@ -32,12 +32,12 @@ jobs:
           --health-interval=5s
           --health-timeout=3s
           --health-retries=10
-      redis:
-        image: redis:8-alpine
+      valkey:
+        image: valkey/valkey:9-alpine
         ports:
           - 6379:6379
         options: >-
-          --health-cmd="redis-cli ping"
+          --health-cmd="valkey-cli ping"
           --health-interval=5s
           --health-timeout=3s
           --health-retries=10
@@ -64,7 +64,7 @@ jobs:
       - name: Test (unit + integration)
         env:
           TEST_DATABASE_URL: postgres://bsz:bsz@127.0.0.1:5432/bsz_test
-          TEST_REDIS_URL: redis://127.0.0.1:6379
+          TEST_VALKEY_URL: valkey://127.0.0.1:6379
         run: cargo test --locked
 
       - name: Build (debug)

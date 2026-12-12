@@ -132,7 +132,7 @@ pub async fn info(State(st): State<Arc<Store>>) -> AppResult<impl IntoResponse> 
             "rate_limit_per_10s": CONFIG.rate_limit_per_10s,
             "max_body_size": CONFIG.max_body_size,
             "log_retention_days": CONFIG.log_retention_days,
-            "redis_prefix": CONFIG.redis_prefix,
+            "valkey_prefix": CONFIG.valkey_prefix,
         }
     })))
 }

@@ -1,5 +1,5 @@
-//! Redis key layout. Every site-scoped key carries the site key in a hash tag
-//! (`{site}`) so a future Redis Cluster keeps one site on one slot.
+//! Valkey key layout. Every site-scoped key carries the site key in a hash tag
+//! (`{site}`) so a future Valkey Cluster keeps one site on one slot.
 
 #[derive(Debug, Clone)]
 pub struct Keys {
@@ -69,7 +69,7 @@ impl Keys {
     }
 }
 
-/// Site keys end up inside Redis key names, so keep them hostname-like and free of
+/// Site keys end up inside Valkey key names, so keep them hostname-like and free of
 /// glob/hash-tag metacharacters. IPv6 literals (`[::1]`) and ports are allowed.
 pub fn valid_site_key(site: &str) -> bool {
     !site.is_empty()

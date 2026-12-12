@@ -1,5 +1,5 @@
-//! Shared setup for the integration tests. They need PostgreSQL and Redis:
-//! `TEST_DATABASE_URL` and `TEST_REDIS_URL` (unset → the tests fail with a clear message).
+//! Shared setup for the integration tests. They need PostgreSQL and Valkey:
+//! `TEST_DATABASE_URL` and `TEST_VALKEY_URL` (unset → the tests fail with a clear message).
 
 use std::sync::{Arc, Once};
 
@@ -27,8 +27,8 @@ pub fn setup() {
         // SAFETY: configuration is read once, before any test thread starts.
         unsafe {
             std::env::set_var("DATABASE_URL", env("TEST_DATABASE_URL"));
-            std::env::set_var("REDIS_URL", env("TEST_REDIS_URL"));
-            std::env::set_var("REDIS_PREFIX", format!("bszt_{nonce}"));
+            std::env::set_var("VALKEY_URL", env("TEST_VALKEY_URL"));
+            std::env::set_var("VALKEY_PREFIX", format!("bszt_{nonce}"));
             std::env::set_var("ADMIN_TOKEN", "test-token");
             std::env::set_var("RATE_LIMIT", "50");
             std::env::set_var("FLUSH_INTERVAL_MS", "1000");
@@ -47,7 +47,7 @@ pub async fn store() -> Arc<Store> {
     )
 }
 
-/// Empties PostgreSQL and the prefixed Redis keys.
+/// Empties PostgreSQL and the prefixed Valkey keys.
 pub async fn reset(st: &Store) {
     for sql in [
         "TRUNCATE page_daily, site_daily, pages, sites",
@@ -55,17 +55,17 @@ pub async fn reset(st: &Store) {
     ] {
         sqlx::query(sql).execute(&st.pg).await.expect("truncate");
     }
-    st.clear_redis().await.expect("clear redis");
+    st.clear_valkey().await.expect("clear valkey");
 }
 
 #[allow(dead_code)]
-pub async fn redis_int(st: &Store, key: &str) -> i64 {
-    let mut con = st.redis.clone();
+pub async fn valkey_int(st: &Store, key: &str) -> i64 {
+    let mut con = st.valkey.clone();
     redis::cmd("GET")
         .arg(key)
         .query_async::<Option<i64>>(&mut con)
         .await
-        .expect("redis get")
+        .expect("valkey get")
         .unwrap_or(0)
 }
 

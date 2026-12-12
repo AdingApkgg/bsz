@@ -1,5 +1,5 @@
 //! Portable JSON snapshots (export/import) and the one-off import of a legacy
-//! SQLite `data.db`. A snapshot replaces everything: PostgreSQL rows and Redis keys.
+//! SQLite `data.db`. A snapshot replaces everything: PostgreSQL rows and Valkey keys.
 
 use std::collections::{HashMap, HashSet};
 
@@ -114,8 +114,8 @@ pub async fn apply(
 
     replace_pg(st, snap).await?;
 
-    st.clear_redis().await?;
-    seed_redis(st, snap, visitors).await?;
+    st.clear_valkey().await?;
+    seed_valkey(st, snap, visitors).await?;
 
     let mut counts = ImportCounts {
         sites: snap.sites.len(),
@@ -242,7 +242,7 @@ async fn replace_pg(st: &Store, snap: &Snapshot) -> AppResult<()> {
     Ok(())
 }
 
-async fn seed_redis(
+async fn seed_valkey(
     st: &Store,
     snap: &Snapshot,
     visitors: Option<&HashMap<String, Vec<u64>>>,
@@ -278,7 +278,7 @@ async fn seed_redis(
                     .arg(*pv);
             }
         }
-        let mut con = st.redis.clone();
+        let mut con = st.valkey.clone();
         pipe.query_async::<()>(&mut con).await?;
     }
     for chunk in snap.pages.chunks(200) {
@@ -293,7 +293,7 @@ async fn seed_redis(
                     .arg(*pv);
             }
         }
-        let mut con = st.redis.clone();
+        let mut con = st.valkey.clone();
         pipe.query_async::<()>(&mut con).await?;
     }
 
@@ -302,7 +302,7 @@ async fn seed_redis(
         let bytes = B64
             .decode(site.uv_hll.as_deref().unwrap_or_default())
             .map_err(|_| AppError::BadRequest(format!("invalid uv_hll for {}", site.site_key)))?;
-        let mut con = st.redis.clone();
+        let mut con = st.valkey.clone();
         match redis::cmd("RESTORE")
             .arg(ks.site_uv(&site.site_key))
             .arg(0i64)
@@ -328,7 +328,7 @@ async fn seed_redis(
             }
             for chunk in hashes.chunks(1000) {
                 let args: Vec<String> = chunk.iter().map(|h| h.to_string()).collect();
-                let mut con = st.redis.clone();
+                let mut con = st.valkey.clone();
                 let mut cmd = redis::cmd("PFADD");
                 cmd.arg(ks.site_uv(site)).arg(&args);
                 cmd.query_async::<i64>(&mut con).await?;
@@ -338,7 +338,7 @@ async fn seed_redis(
     Ok(())
 }
 
-/// Read the whole dataset into a snapshot, pulling live HLLs from Redis so
+/// Read the whole dataset into a snapshot, pulling live HLLs from Valkey so
 /// visitors seen since the last day rollover are preserved.
 pub async fn export(st: &Store) -> AppResult<Snapshot> {
     let sites = pg::export_sites(&st.pg).await?;
@@ -352,7 +352,7 @@ pub async fn export(st: &Store) -> AppResult<Snapshot> {
         for (site_key, ..) in chunk {
             pipe.cmd("DUMP").arg(st.keys.site_uv(site_key));
         }
-        let mut con = st.redis.clone();
+        let mut con = st.valkey.clone();
         let dumps: Vec<Option<Vec<u8>>> = pipe.query_async(&mut con).await?;
         live_hlls.extend(dumps);
     }

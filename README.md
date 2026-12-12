@@ -5,7 +5,7 @@
 
 **简体中文** · [English](README.en.md) · [日本語](README.ja.md)
 
-简洁的自托管网站访客统计服务，兼容原版 busuanzi。后端基于 Rust + Axum，使用 Redis 做实时计数与 HyperLogLog UV 去重、PostgreSQL 做持久化与按日趋势汇总；前端拆成介绍页和管理后台两个独立应用，内置 Docker Compose + Caddy 一键部署。
+简洁的自托管网站访客统计服务，兼容原版 busuanzi。后端基于 Rust + Axum，使用 Valkey 做实时计数与 HyperLogLog UV 去重、PostgreSQL 做持久化与按日趋势汇总；前端拆成介绍页和管理后台两个独立应用，内置 Docker Compose + Caddy 一键部署。
 
 ![截图](screenshot.avif)
 
@@ -22,13 +22,13 @@
 ```
 
 后端 / landing / admin 三者**完全解耦**：
-- **backend**：JSON API，依赖 PostgreSQL 和 Redis，支持多实例部署
+- **backend**：JSON API，依赖 PostgreSQL 和 Valkey，支持多实例部署
 - **landing**：纯介绍页 + API 接入文档 + 「进入控制台」入口。不部署 admin 也能独立运行
 - **admin**：管理后台（总览、每日趋势、站点与页面编辑、来源限制、快照导入导出、Sitemap 同步、操作日志），仅当后端配置了 `ADMIN_TOKEN` 时挂载
 
 ## Docker Compose 一键部署（推荐）
 
-`deploy/` 打包了 PostgreSQL 19 + Redis 8（AOF everysec）+ Rust 后端 + Caddy（同时承载介绍页、`/dash/` 管理后台与 `/api` 反代）：
+`deploy/` 打包了 PostgreSQL 19 + Valkey 9（AOF everysec）+ Rust 后端 + Caddy（同时承载介绍页、`/dash/` 管理后台与 `/api` 反代）：
 
 ```bash
 cd deploy
@@ -40,7 +40,7 @@ docker compose up -d --build   # 默认监听 127.0.0.1:8873（供 Cloudflare Tu
 
 ### 从旧版 SQLite (`data.db`) 迁移
 
-v0.3 内置迁移命令，导入站点、页面及历史访客哈希（写入 Redis HLL 并计算 `uv_base`，保证老访客不重复计入、总 UV 连续不断崖）：
+v0.3 内置迁移命令，导入站点、页面及历史访客哈希（写入 Valkey HLL 并计算 `uv_base`，保证老访客不重复计入、总 UV 连续不断崖）：
 
 ```bash
 # 先试跑（不写入）
@@ -57,14 +57,14 @@ docker compose run --rm -v /path/to/data.db:/tmp/data.db:ro \
 ## 本地开发
 
 ```bash
-# 1. 启动 PostgreSQL 和 Redis（例如使用 docker）
+# 1. 启动 PostgreSQL 和 Valkey（例如使用 docker）
 docker run -d --name bsz-pg -e POSTGRES_USER=bsz -e POSTGRES_PASSWORD=bsz -e POSTGRES_DB=bsz -p 5432:5432 postgres:19-alpine
-docker run -d --name bsz-redis -p 6379:6379 redis:8-alpine redis-server --appendonly yes --appendfsync everysec
+docker run -d --name bsz-valkey -p 6379:6379 valkey/valkey:9-alpine valkey-server --appendonly yes --appendfsync everysec
 
 # 2. 启动后端
 cd backend && \
   DATABASE_URL=postgres://bsz:bsz@127.0.0.1:5432/bsz \
-  REDIS_URL=redis://127.0.0.1:6379 \
+  VALKEY_URL=valkey://127.0.0.1:6379 \
   ADMIN_TOKEN=test-token cargo run
 
 # 3. 启动 landing
@@ -96,7 +96,7 @@ token 为空时，整个 `/api/admin/*` 路由不存在（404，不是 401）。
 | backend | `ghcr.io/adingapkgg/bsz` 或 Release 二进制 | Docker Compose / VPS + Caddy |
 
 详见：
-- [后端文档](backend/README.md) — 环境变量、PostgreSQL/Redis 数据模型、API 契约、Caddy、systemd
+- [后端文档](backend/README.md) — 环境变量、PostgreSQL/Valkey 数据模型、API 契约、Caddy、systemd
 - [Landing 文档](frontend/packages/landing/README.md) — 静态站构建与 SEO
 - [Admin 文档](frontend/packages/admin/README.md) — 控制台部署与连接管理
 

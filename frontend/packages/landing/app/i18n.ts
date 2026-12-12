@@ -13,12 +13,12 @@ export const dict = {
     brand: "不蒜子.rs",
     meta_title: "不蒜子 · 自托管的网站访客计数器",
     meta_description:
-      "不蒜子是一个简洁的网站访客统计服务，基于 Rust、PostgreSQL 与 Redis，兼容原版 busuanzi。支持 site_pv、site_uv、page_pv 实时统计、每日趋势与 Docker Compose 一键部署。",
-    subtitle: "网站访客统计 · 自托管 · Rust + PostgreSQL + Redis",
+      "不蒜子是一个简洁的网站访客统计服务，基于 Rust、PostgreSQL 与 Valkey，兼容原版 busuanzi。支持 site_pv、site_uv、page_pv 实时统计、每日趋势与 Docker Compose 一键部署。",
+    subtitle: "网站访客统计 · 自托管 · Rust + PostgreSQL + Valkey",
     features_title: "特性",
     features: [
       "Rust 高性能后端",
-      "Redis 实时计数与 HLL 去重",
+      "Valkey 实时计数与 HLL 去重",
       "PostgreSQL 持久化与按日趋势",
       "Docker Compose 一键部署",
       "兼容原版 busuanzi",
@@ -69,12 +69,12 @@ export const dict = {
     brand: "bsz.rs",
     meta_title: "Busuanzi · self-hosted visitor counter",
     meta_description:
-      "Self-hosted visitor counter powered by Rust, PostgreSQL, and Redis. Drop-in for the original busuanzi script with real-time PV/UV, daily trends, and Docker Compose deployment.",
-    subtitle: "Self-hosted visitor counter · Rust + PostgreSQL + Redis",
+      "Self-hosted visitor counter powered by Rust, PostgreSQL, and Valkey. Drop-in for the original busuanzi script with real-time PV/UV, daily trends, and Docker Compose deployment.",
+    subtitle: "Self-hosted visitor counter · Rust + PostgreSQL + Valkey",
     features_title: "Features",
     features: [
       "Fast Rust backend",
-      "Redis real-time counters & HLL UV",
+      "Valkey real-time counters & HLL UV",
       "PostgreSQL storage & daily trends",
       "Docker Compose ready",
       "Drop-in for busuanzi",
@@ -126,12 +126,12 @@ export const dict = {
     brand: "bsz.rs",
     meta_title: "Busuanzi · セルフホスト型訪問カウンター",
     meta_description:
-      "Rust・PostgreSQL・Redis で動くセルフホスト型の訪問カウンター。本家 busuanzi 互換、リアルタイム PV/UV、日別推移、Docker Compose デプロイに対応。",
-    subtitle: "セルフホスト型訪問カウンター・Rust + PostgreSQL + Redis",
+      "Rust・PostgreSQL・Valkey で動くセルフホスト型の訪問カウンター。本家 busuanzi 互換、リアルタイム PV/UV、日別推移、Docker Compose デプロイに対応。",
+    subtitle: "セルフホスト型訪問カウンター・Rust + PostgreSQL + Valkey",
     features_title: "特徴",
     features: [
       "高速な Rust バックエンド",
-      "Redis リアルタイム集計・HLL 重複排除",
+      "Valkey リアルタイム集計・HLL 重複排除",
       "PostgreSQL 永続化・日別推移",
       "Docker Compose 対応",
       "busuanzi 互換",

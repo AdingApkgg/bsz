@@ -4,19 +4,19 @@
 
 ## 定位
 
-- `backend/`：Rust / axum 后端，JSON API + Redis（实时计数 & HyperLogLog UV 去重）+ PostgreSQL（持久化、按日趋势与操作日志）。
+- `backend/`：Rust / axum 后端，JSON API + Valkey（实时计数 & HyperLogLog UV 去重）+ PostgreSQL（持久化、按日趋势与操作日志）。
 - `frontend/packages/landing/`：介绍页，React Router 8 预渲染静态站（`/`、`/en`、`/ja`）。
 - `frontend/packages/admin/`：管理后台 SPA（React Router 8，`ssr: false`）。
-- `deploy/`：Docker Compose 全栈部署（PostgreSQL 19 + Redis 8 + busuanzi + Caddy）。
+- `deploy/`：Docker Compose 全栈部署（PostgreSQL 19 + Valkey 9 + busuanzi + Caddy）。
 - 没有共享 UI 包：两个前端各自独立，组件都来自 `@cloudflare/kumo`。
 
 ## 工具与端口
 
 - 包管理器是 **bun**（`cd frontend && bun install`），不要换成 npm / pnpm / yarn。
 - 默认端口有固定含义，别改：后端 `12700`、landing `12702`、admin `12705`、Caddy 入口 `8873`。并发跑第二套实例时顺延（`12701` / `12703` / `12706` / `8874`）。
-- 本地起后端：需要先有可用的 PostgreSQL 和 Redis，然后：
+- 本地起后端：需要先有可用的 PostgreSQL 和 Valkey，然后：
   ```bash
-  cd backend && DATABASE_URL=postgres://bsz:bsz@127.0.0.1:5432/bsz REDIS_URL=redis://127.0.0.1:6379 PORT=12700 ADMIN_TOKEN=dev-token cargo run
+  cd backend && DATABASE_URL=postgres://bsz:bsz@127.0.0.1:5432/bsz VALKEY_URL=valkey://127.0.0.1:6379 PORT=12700 ADMIN_TOKEN=dev-token cargo run
   ```
   空 token 时 `/api/admin/*` 整个不挂载（404）。
 - 后端支持从旧版 SQLite 迁移：`busuanzi-rs migrate-sqlite <data.db> [--skip-visitors] [--dry-run]`。
@@ -34,8 +34,8 @@
 cd frontend && bun install --frozen-lockfile && bun run check   # format:check + lint + typecheck
 bun run build:admin && bun run build:landing                    # 入口仍在 frontend/
 cd ../backend && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo build --locked
-# 后端单测 + 集成测试（需要可连接的测试用 PG & Redis，测试会 TRUNCATE 表与清空前缀）
-TEST_DATABASE_URL=postgres://... TEST_REDIS_URL=redis://... cargo test --locked
+# 后端单测 + 集成测试（需要可连接的测试用 PG & Valkey，测试会 TRUNCATE 表与清空前缀）
+TEST_DATABASE_URL=postgres://... TEST_VALKEY_URL=valkey://... cargo test --locked
 ```
 
 - CI 用的是**最新 stable** 的 Rust，本机 stable 可能落后，新 lint 会让本地通过、CI 失败（2026-12 的 `clippy::question_mark` 就是这样）。本地落后时先 `rustup toolchain install <CI 版本> --component clippy`，再用 `cargo +<版本> clippy --all-targets -- -D warnings` 复核一遍。

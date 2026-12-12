@@ -1,8 +1,8 @@
--- busuanzi-rs v0.3 storage: PostgreSQL is the durable snapshot, Redis holds live counters.
+-- busuanzi-rs v0.3 storage: PostgreSQL is the durable snapshot, Valkey holds live counters.
 --
--- sites.pv / sites.uv are snapshots of the Redis counters (flushed every FLUSH_INTERVAL_MS).
--- sites.uv_base is the admin-adjustable part of UV; the unique-visitor part lives in a Redis
--- HyperLogLog whose last dump is cached in sites.uv_hll so a lost Redis can be rebuilt.
+-- sites.pv / sites.uv are snapshots of the Valkey counters (flushed every FLUSH_INTERVAL_MS).
+-- sites.uv_base is the admin-adjustable part of UV; the unique-visitor part lives in a Valkey
+-- HyperLogLog whose last dump is cached in sites.uv_hll so a lost Valkey can be rebuilt.
 -- site_daily / page_daily hold per-day aggregates in the configured STATS_TZ day.
 
 CREATE TABLE sites (

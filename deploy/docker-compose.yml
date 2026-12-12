@@ -14,11 +14,11 @@ services:
       timeout: 3s
       retries: 20
 
-  redis:
-    image: redis:8-alpine
+  valkey:
+    image: valkey/valkey:9-alpine
     restart: unless-stopped
     command:
-      - redis-server
+      - valkey-server
       - --appendonly
       - "yes"
       - --appendfsync
@@ -29,9 +29,9 @@ services:
       - --maxmemory-policy
       - noeviction
     volumes:
-      - redis_data:/data
+      - valkey_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD", "valkey-cli", "ping"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -45,13 +45,13 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      redis:
+      valkey:
         condition: service_healthy
     environment:
       BIND: 0.0.0.0:12700
       DATABASE_URL: postgres://${POSTGRES_USER:-bsz}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-bsz}
-      REDIS_URL: redis://redis:6379
-      REDIS_PREFIX: ${REDIS_PREFIX:-bsz}
+      VALKEY_URL: valkey://valkey:6379
+      VALKEY_PREFIX: ${VALKEY_PREFIX:-bsz}
       ADMIN_TOKEN: ${ADMIN_TOKEN:-}
       FLUSH_INTERVAL_MS: ${FLUSH_INTERVAL_MS:-2000}
       RECONCILE_INTERVAL_SECS: ${RECONCILE_INTERVAL_SECS:-3600}
@@ -92,6 +92,6 @@ services:
 
 volumes:
   pg_data:
-  redis_data:
+  valkey_data:
   caddy_data:
   caddy_config:

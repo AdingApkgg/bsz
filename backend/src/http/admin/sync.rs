@@ -53,7 +53,7 @@ pub async fn upload(
 
     let id = ticket_hex();
     let count = urls.len();
-    let mut con = st.redis.clone();
+    let mut con = st.valkey.clone();
     let payload = serde_json::to_string(&urls).unwrap_or_else(|_| "[]".into());
     redis::cmd("SET")
         .arg(st.keys.upload(&id))
@@ -71,7 +71,7 @@ pub async fn upload(
 /// POST /sync/ticket → `{ticket}`: a single-use credential valid 60 s for the SSE stream.
 pub async fn ticket(State(st): State<Arc<Store>>) -> AppResult<impl IntoResponse> {
     let id = ticket_hex();
-    let mut con = st.redis.clone();
+    let mut con = st.valkey.clone();
     redis::cmd("SET")
         .arg(st.keys.ticket(&id))
         .arg("1")
@@ -135,7 +135,7 @@ pub async fn stream(
         let urls = match source {
             Source::Uploaded(sync_id) => {
                 yield progress("parsing", format!("使用上传的 sitemap (并发: {})...", concurrency));
-                let mut con = st.redis.clone();
+                let mut con = st.valkey.clone();
                 match redis::cmd("GETDEL")
                     .arg(st.keys.upload(&sync_id))
                     .query_async::<Option<String>>(&mut con)

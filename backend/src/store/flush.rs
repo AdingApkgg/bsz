@@ -1,11 +1,11 @@
-//! Flushing live Redis counters into PostgreSQL.
+//! Flushing live Valkey counters into PostgreSQL.
 //!
 //! Invariants the flush relies on:
-//! - Redis is the source of truth for lifetime counters; PostgreSQL lags at most one
+//! - Valkey is the source of truth for lifetime counters; PostgreSQL lags at most one
 //!   flush interval. Admin edits write both sides at once, so in steady state
-//!   `redis >= postgres` for every counter.
-//! - A key that is missing or *below* its PostgreSQL snapshot therefore means Redis lost
-//!   data; the flush repairs it (`redis = pg + redis`) instead of overwriting the snapshot.
+//!   `valkey >= postgres` for every counter.
+//! - A key that is missing or *below* its PostgreSQL snapshot therefore means Valkey lost
+//!   data; the flush repairs it (`valkey = pg + valkey`) instead of overwriting the snapshot.
 //! - Daily rows are written with absolute values, so replaying a flush is harmless.
 
 use std::collections::{HashMap, HashSet};
@@ -83,9 +83,9 @@ fn dates(days: &[String]) -> AppResult<Vec<NaiveDate>> {
     days.iter().map(|d| parse_day(d)).collect()
 }
 
-/// Redis value vs. its PostgreSQL snapshot: repair when Redis forgot part of the count.
-fn merge(redis: Option<i64>, pg_value: i64, key: &str, writes: &mut Vec<Write>) -> i64 {
-    match redis {
+/// Valkey value vs. its PostgreSQL snapshot: repair when Valkey forgot part of the count.
+fn merge(live: Option<i64>, pg_value: i64, key: &str, writes: &mut Vec<Write>) -> i64 {
+    match live {
         Some(r) if r >= pg_value => r,
         Some(r) => {
             let merged = pg_value + r;
@@ -109,7 +109,7 @@ async fn run_writes(
     if writes.is_empty() && restored_sites.is_empty() {
         return Ok(Vec::new());
     }
-    let mut con = st.redis.clone();
+    let mut con = st.valkey.clone();
     let mut pipe = redis::pipe();
     pipe.atomic();
     for w in writes {
@@ -223,7 +223,7 @@ async fn sync_sites(st: &Store, sites: &[String], days: &[String]) -> AppResult<
                 .arg(ks.site_day_uv(site, d));
         }
     }
-    let mut con = st.redis.clone();
+    let mut con = st.valkey.clone();
     let vals: Vec<Value> = pipe.query_async(&mut con).await?;
 
     let mut writes = Vec::new();
@@ -350,7 +350,7 @@ async fn sync_pages(st: &Store, pages: &[(String, String)], days: &[String]) -> 
             pipe.cmd("GET").arg(ks.page_day_pv(site, page_key, d));
         }
     }
-    let mut con = st.redis.clone();
+    let mut con = st.valkey.clone();
     let vals: Vec<Value> = pipe.query_async(&mut con).await?;
 
     let mut writes = Vec::new();
@@ -469,7 +469,7 @@ pub async fn housekeeping(st: &Store) -> AppResult<()> {
 /// key so page paths containing ":d:" cannot confuse it.
 async fn cleanup_daily(st: &Store, today: NaiveDate) -> AppResult<()> {
     let cutoff = today - chrono::Duration::days(2);
-    let mut con = st.redis.clone();
+    let mut con = st.valkey.clone();
     let pattern = st.keys.daily_pattern();
     let mut cursor: u64 = 0;
     let mut removed = 0usize;
@@ -511,7 +511,7 @@ async fn cleanup_daily(st: &Store, today: NaiveDate) -> AppResult<()> {
     Ok(())
 }
 
-/// Store a `DUMP` of every site's lifetime HLL so a wiped Redis can be restored with
+/// Store a `DUMP` of every site's lifetime HLL so a wiped Valkey can be restored with
 /// roughly the right unique-visitor count.
 pub(crate) async fn snapshot_hlls(st: &Store) -> AppResult<()> {
     let sites = pg::all_site_keys(&st.pg).await?;
@@ -520,7 +520,7 @@ pub(crate) async fn snapshot_hlls(st: &Store) -> AppResult<()> {
         for site in chunk {
             pipe.cmd("DUMP").arg(st.keys.site_uv(site));
         }
-        let mut con = st.redis.clone();
+        let mut con = st.valkey.clone();
         let dumps: Vec<Option<Vec<u8>>> = pipe.query_async(&mut con).await?;
         for (site, dump) in chunk.iter().zip(dumps) {
             pg::save_hll(&st.pg, site, dump.as_deref()).await?;

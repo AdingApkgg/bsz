@@ -252,7 +252,7 @@ export const dict = {
     "settings.system_max_body": "最大请求体",
     "settings.system_log_retention": "日志保留",
     "settings.system_log_retention_value": "{{n}} 天",
-    "settings.system_redis_prefix": "Redis 前缀",
+    "settings.system_valkey_prefix": "Valkey 前缀",
     "settings.system_error": "无法读取后端运行信息",
 
     // command palette
@@ -499,7 +499,7 @@ export const dict = {
     "settings.system_max_body": "Max body size",
     "settings.system_log_retention": "Log retention",
     "settings.system_log_retention_value": "{{n}} days",
-    "settings.system_redis_prefix": "Redis prefix",
+    "settings.system_valkey_prefix": "Valkey prefix",
     "settings.system_error": "Could not load server status",
 
     "cmd.title": "Commands",
@@ -744,7 +744,7 @@ export const dict = {
     "settings.system_max_body": "最大リクエストサイズ",
     "settings.system_log_retention": "ログ保持期間",
     "settings.system_log_retention_value": "{{n}} 日",
-    "settings.system_redis_prefix": "Redis プレフィックス",
+    "settings.system_valkey_prefix": "Valkey プレフィックス",
     "settings.system_error": "サーバー状態を読み込めませんでした",
 
     "cmd.title": "コマンド",

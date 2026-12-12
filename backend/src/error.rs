@@ -9,7 +9,7 @@ use serde_json::json;
 
 #[derive(Debug)]
 pub enum AppError {
-    Redis(redis::RedisError),
+    Valkey(redis::RedisError),
     Pg(sqlx::Error),
     /// 400 with the given message.
     BadRequest(String),
@@ -21,7 +21,7 @@ pub type AppResult<T> = Result<T, AppError>;
 
 impl From<redis::RedisError> for AppError {
     fn from(e: redis::RedisError) -> Self {
-        AppError::Redis(e)
+        AppError::Valkey(e)
     }
 }
 
@@ -34,8 +34,8 @@ impl From<sqlx::Error> for AppError {
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let (status, message) = match self {
-            AppError::Redis(ref e) => {
-                tracing::error!("redis error: {e}");
+            AppError::Valkey(ref e) => {
+                tracing::error!("valkey error: {e}");
                 (StatusCode::SERVICE_UNAVAILABLE, "service unavailable")
             }
             AppError::Pg(ref e) => {
@@ -56,7 +56,7 @@ impl IntoResponse for AppError {
 impl std::fmt::Display for AppError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            AppError::Redis(e) => write!(f, "redis: {e}"),
+            AppError::Valkey(e) => write!(f, "valkey: {e}"),
             AppError::Pg(e) => write!(f, "postgres: {e}"),
             AppError::BadRequest(m) => write!(f, "bad request: {m}"),
             AppError::NotFound(m) => write!(f, "not found: {m}"),
@@ -68,6 +68,6 @@ impl std::error::Error for AppError {}
 
 impl From<redis::ParsingError> for AppError {
     fn from(e: redis::ParsingError) -> Self {
-        AppError::Redis((redis::ErrorKind::Parse, "parse", e.to_string()).into())
+        AppError::Valkey((redis::ErrorKind::Parse, "parse", e.to_string()).into())
     }
 }

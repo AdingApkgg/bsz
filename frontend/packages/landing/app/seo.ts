@@ -47,7 +47,7 @@ export function siteMeta(): MetaDescriptor[] {
   return [
     {
       name: "keywords",
-      content: "busuanzi,不蒜子,visitor counter,网站统计,page view,PV,UV,self-hosted,rust,postgresql,redis",
+      content: "busuanzi,不蒜子,visitor counter,网站统计,page view,PV,UV,self-hosted,rust,postgresql,valkey",
     },
     { name: "author", content: "AdingApkgg" },
     { name: "robots", content: "index, follow" },
@@ -108,7 +108,7 @@ function softwareApplication() {
     "@type": "SoftwareApplication",
     name: "Busuanzi",
     alternateName: "不蒜子",
-    description: "Self-hosted visitor counter powered by Rust, PostgreSQL, and Redis.",
+    description: "Self-hosted visitor counter powered by Rust, PostgreSQL, and Valkey.",
     applicationCategory: "DeveloperApplication",
     operatingSystem: "Linux, macOS, Windows",
     offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },

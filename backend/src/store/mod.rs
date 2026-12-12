@@ -1,4 +1,4 @@
-//! Storage: Redis holds the live counters, PostgreSQL the durable snapshot and
+//! Storage: Valkey holds the live counters, PostgreSQL the durable snapshot and
 //! aggregates, and the flush loop in `flush` copies one into the other.
 
 pub mod counters;
@@ -17,7 +17,7 @@ use sqlx::PgPool;
 
 pub struct Store {
     pub pg: PgPool,
-    pub redis: ConnectionManager,
+    pub valkey: ConnectionManager,
     pub keys: keys::Keys,
     pub dirty: flush::Dirty,
     /// Per-site origin restrictions, read from PostgreSQL with a short cache.
@@ -31,16 +31,16 @@ pub struct Store {
 }
 
 impl Store {
-    /// Connects to PostgreSQL (running migrations) and Redis, retrying for a while so
+    /// Connects to PostgreSQL (running migrations) and Valkey, retrying for a while so
     /// `docker compose up` does not race the containers' readiness.
     pub async fn connect() -> Result<Store, Box<dyn std::error::Error + Send + Sync>> {
         let pool = connect_postgres(&CONFIG.database_url).await?;
         sqlx::migrate!("./migrations").run(&pool).await?;
-        let redis = connect_redis(&CONFIG.redis_url).await?;
+        let valkey = connect_valkey(&CONFIG.valkey_url).await?;
         Ok(Store {
             pg: pool,
-            redis,
-            keys: keys::Keys::new(&CONFIG.redis_prefix),
+            valkey,
+            keys: keys::Keys::new(&CONFIG.valkey_prefix),
             dirty: flush::Dirty::default(),
             origins: origin::OriginCache::default(),
             http: reqwest::Client::builder()
@@ -67,9 +67,9 @@ impl Store {
         }
     }
 
-    /// Delete every Redis key of this deployment (used when importing a snapshot).
-    pub async fn clear_redis(&self) -> Result<(), AppError> {
-        let mut con = self.redis.clone();
+    /// Delete every Valkey key of this deployment (used when importing a snapshot).
+    pub async fn clear_valkey(&self) -> Result<(), AppError> {
+        let mut con = self.valkey.clone();
         let pattern = self.keys.all_pattern();
         let mut cursor: u64 = 0;
         let mut removed = 0usize;
@@ -94,7 +94,7 @@ impl Store {
                 break;
             }
         }
-        tracing::info!("cleared {removed} redis keys matching {pattern}");
+        tracing::info!("cleared {removed} valkey keys matching {pattern}");
         Ok(())
     }
 }
@@ -123,7 +123,7 @@ async fn connect_postgres(url: &str) -> Result<PgPool, Box<dyn std::error::Error
     .into())
 }
 
-async fn connect_redis(
+async fn connect_valkey(
     url: &str,
 ) -> Result<ConnectionManager, Box<dyn std::error::Error + Send + Sync>> {
     let mut last_err = None;
@@ -131,14 +131,14 @@ async fn connect_redis(
         match ConnectionManager::new(redis::Client::open(url)?).await {
             Ok(con) => return Ok(con),
             Err(e) => {
-                tracing::warn!("redis not ready (attempt {attempt}): {e}");
+                tracing::warn!("valkey not ready (attempt {attempt}): {e}");
                 last_err = Some(e.to_string());
                 tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             }
         }
     }
     Err(format!(
-        "could not connect to redis: {}",
+        "could not connect to valkey: {}",
         last_err.unwrap_or_default()
     )
     .into())

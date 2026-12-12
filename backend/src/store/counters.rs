@@ -1,4 +1,4 @@
-//! The hot path and the small Redis operations behind admin edits.
+//! The hot path and the small Valkey operations behind admin edits.
 
 use std::collections::HashMap;
 
@@ -37,7 +37,7 @@ pub async fn record(
     let day = st.today();
     let ks = &st.keys;
     let visitor = visitor_hash(identity).to_string();
-    let mut con = st.redis.clone();
+    let mut con = st.valkey.clone();
     let vals: Vec<Value> = redis::pipe()
         .atomic()
         .cmd("INCR")
@@ -71,21 +71,21 @@ pub async fn record(
 }
 
 /// Read counts without incrementing (GET /api). Falls back to the PostgreSQL snapshot
-/// while Redis is unreachable.
+/// while Valkey is unreachable.
 pub async fn get(st: &Store, site: &str, page_key: &str) -> Result<Counts, AppError> {
-    match get_redis(st, site, page_key).await {
+    match get_valkey(st, site, page_key).await {
         Ok(c) => Ok(c),
-        Err(AppError::Redis(e)) => {
-            tracing::warn!("redis unavailable for read, using postgres snapshot: {e}");
+        Err(AppError::Valkey(e)) => {
+            tracing::warn!("valkey unavailable for read, using postgres snapshot: {e}");
             get_pg(st, site, page_key).await
         }
         Err(e) => Err(e),
     }
 }
 
-async fn get_redis(st: &Store, site: &str, page_key: &str) -> Result<Counts, AppError> {
+async fn get_valkey(st: &Store, site: &str, page_key: &str) -> Result<Counts, AppError> {
     let ks = &st.keys;
-    let mut con = st.redis.clone();
+    let mut con = st.valkey.clone();
     let vals: Vec<Value> = redis::pipe()
         .cmd("GET")
         .arg(ks.site_pv(site))
@@ -127,7 +127,7 @@ pub async fn put(st: &Store, site: &str, page_key: &str, identity: &str) -> Resu
     let day = st.today();
     let ks = &st.keys;
     let visitor = visitor_hash(identity).to_string();
-    let mut con = st.redis.clone();
+    let mut con = st.valkey.clone();
     redis::pipe()
         .atomic()
         .cmd("INCR")
@@ -158,7 +158,7 @@ pub fn recent_days(st: &Store) -> Vec<String> {
         .collect()
 }
 
-/// Lifetime PV and UV of many sites, straight from Redis (missing keys count as 0).
+/// Lifetime PV and UV of many sites, straight from Valkey (missing keys count as 0).
 pub async fn site_totals(st: &Store, sites: &[String]) -> AppResult<HashMap<String, (u64, u64)>> {
     if sites.is_empty() {
         return Ok(HashMap::new());
@@ -173,7 +173,7 @@ pub async fn site_totals(st: &Store, sites: &[String]) -> AppResult<HashMap<Stri
             .cmd("PFCOUNT")
             .arg(ks.site_uv(site));
     }
-    let mut con = st.redis.clone();
+    let mut con = st.valkey.clone();
     let vals: Vec<Value> = pipe.query_async(&mut con).await?;
     let mut out = HashMap::with_capacity(sites.len());
     for (i, site) in sites.iter().enumerate() {
@@ -188,9 +188,9 @@ pub async fn site_totals(st: &Store, sites: &[String]) -> AppResult<HashMap<Stri
     Ok(out)
 }
 
-/// Set the lifetime PV of a site in Redis.
+/// Set the lifetime PV of a site in Valkey.
 pub async fn set_site_pv(st: &Store, site: &str, pv: i64) -> AppResult<()> {
-    let mut con = st.redis.clone();
+    let mut con = st.valkey.clone();
     redis::cmd("SET")
         .arg(st.keys.site_pv(site))
         .arg(pv)
@@ -209,7 +209,7 @@ pub async fn site_hll_counts(st: &Store, sites: &[String]) -> AppResult<HashMap<
     for site in sites {
         pipe.cmd("PFCOUNT").arg(ks.site_uv(site));
     }
-    let mut con = st.redis.clone();
+    let mut con = st.valkey.clone();
     let vals: Vec<Value> = pipe.query_async(&mut con).await?;
     let mut out = HashMap::with_capacity(sites.len());
     for (site, val) in sites.iter().zip(vals.iter()) {
@@ -222,7 +222,7 @@ pub async fn site_hll_counts(st: &Store, sites: &[String]) -> AppResult<HashMap<
 /// displayed UV equals `uv` immediately.
 pub async fn set_site_uv(st: &Store, site: &str, uv: i64) -> AppResult<()> {
     let ks = &st.keys;
-    let mut con = st.redis.clone();
+    let mut con = st.valkey.clone();
     let mut pipe = redis::pipe();
     pipe.atomic();
     pipe.cmd("SET").arg(ks.site_uvb(site)).arg(uv);
@@ -233,7 +233,7 @@ pub async fn set_site_uv(st: &Store, site: &str, uv: i64) -> AppResult<()> {
 
 /// Adjust only `uv_base`, leaving the site's HyperLogLog untouched.
 pub async fn set_site_uv_base(st: &Store, site: &str, base: i64) -> AppResult<()> {
-    let mut con = st.redis.clone();
+    let mut con = st.valkey.clone();
     redis::cmd("SET")
         .arg(st.keys.site_uvb(site))
         .arg(base)
@@ -242,9 +242,9 @@ pub async fn set_site_uv_base(st: &Store, site: &str, base: i64) -> AppResult<()
     Ok(())
 }
 
-/// Set the lifetime PV of one page in Redis.
+/// Set the lifetime PV of one page in Valkey.
 pub async fn set_page_pv(st: &Store, site: &str, page_key: &str, pv: i64) -> AppResult<()> {
-    let mut con = st.redis.clone();
+    let mut con = st.valkey.clone();
     redis::cmd("SET")
         .arg(st.keys.page_pv(site, page_key))
         .arg(pv)
@@ -253,7 +253,7 @@ pub async fn set_page_pv(st: &Store, site: &str, page_key: &str, pv: i64) -> App
     Ok(())
 }
 
-/// Remove every Redis key of one page.
+/// Remove every Valkey key of one page.
 pub async fn delete_page_keys(st: &Store, site: &str, page_key: &str) -> AppResult<()> {
     let ks = &st.keys;
     let mut keys = vec![ks.page_pv(site, page_key)];
@@ -265,7 +265,7 @@ pub async fn delete_page_keys(st: &Store, site: &str, page_key: &str) -> AppResu
     delete_keys(st, keys).await
 }
 
-/// Remove every Redis key of one site and its pages.
+/// Remove every Valkey key of one site and its pages.
 pub async fn delete_site_keys(st: &Store, site: &str, pages: &[String]) -> AppResult<()> {
     let ks = &st.keys;
     let days = recent_days(st);
@@ -280,7 +280,7 @@ pub async fn delete_site_keys(st: &Store, site: &str, pages: &[String]) -> AppRe
 }
 
 async fn delete_keys(st: &Store, keys: Vec<String>) -> AppResult<()> {
-    let mut con = st.redis.clone();
+    let mut con = st.valkey.clone();
     redis::cmd("DEL")
         .arg(&keys)
         .query_async::<i64>(&mut con)
@@ -288,7 +288,7 @@ async fn delete_keys(st: &Store, keys: Vec<String>) -> AppResult<()> {
     Ok(())
 }
 
-/// Move every Redis key of a site (and the given page key pairs) from `old` to `new`.
+/// Move every Valkey key of a site (and the given page key pairs) from `old` to `new`.
 pub async fn move_site(
     st: &Store,
     old: &str,
@@ -316,7 +316,7 @@ pub async fn move_site(
         }
     }
 
-    let mut con = st.redis.clone();
+    let mut con = st.valkey.clone();
     let mut pipe = redis::pipe();
     for (from, _) in &pairs {
         pipe.cmd("DUMP").arg(from).cmd("PTTL").arg(from);
@@ -352,7 +352,7 @@ pub async fn merge_site(
 ) -> AppResult<()> {
     let ks = &st.keys;
     let days = recent_days(st);
-    let mut con = st.redis.clone();
+    let mut con = st.valkey.clone();
 
     // Read everything the source has first (hits landing between here and the delete are lost).
     let mut read = redis::pipe();

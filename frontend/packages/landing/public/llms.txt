@@ -2,7 +2,7 @@
 
 > A minimal, drop-in visitor counter compatible with the original
 > busuanzi.ibruce.info script. Rust + Axum backend backed by
-> PostgreSQL and Redis, with an optional pluggable web dashboard.
+> PostgreSQL and Valkey, with an optional pluggable web dashboard.
 
 Landing site:   __SITE_URL__/
 Source code:    https://github.com/AdingApkgg/bsz
@@ -114,7 +114,7 @@ specific (non-wildcard) `Access-Control-Allow-Origin`.
 ## Stack
 
 - Rust + Axum (HTTP server)
-- Redis (real-time counters & HyperLogLog UV deduplication)
+- Valkey (real-time counters & HyperLogLog UV deduplication)
 - PostgreSQL (durable storage, daily trends & operation logs)
 - Optional decoupled admin SPA (React Router + Kumo UI), guarded by
   `ADMIN_TOKEN` — when the env var is unset, no admin routes mount

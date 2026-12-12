@@ -147,7 +147,7 @@ export type SystemInfo = {
   rate_limit_per_10s: number;
   max_body_size: number;
   log_retention_days: number;
-  redis_prefix: string;
+  valkey_prefix: string;
 };
 
 type QueryValue = string | number | undefined;

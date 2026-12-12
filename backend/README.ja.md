@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · [English](README.en.md) · **日本語**
 
-**Redis**（リアルタイム集計・HyperLogLog による UV 重複排除）と **PostgreSQL**（永続化・日別推移・操作ログ）を組み合わせた Rust + Axum バックエンドです：
+**Valkey**（リアルタイム集計・HyperLogLog による UV 重複排除）と **PostgreSQL**（永続化・日別推移・操作ログ）を組み合わせた Rust + Axum バックエンドです：
 
 - 公開統計 API（`POST /api`, `GET /api`, `PUT /api`, `GET /ping`, `GET /`）
 - オプションの Admin API（`/api/admin/*`）。`ADMIN_TOKEN` が空でない場合のみマウント
@@ -11,23 +11,23 @@
 ## クイックスタート
 
 ```bash
-# 依存サービス（PostgreSQL + Redis）を起動
+# 依存サービス（PostgreSQL + Valkey）を起動
 docker run -d --name bsz-pg -e POSTGRES_USER=bsz -e POSTGRES_PASSWORD=bsz -e POSTGRES_DB=bsz -p 5432:5432 postgres:19-alpine
-docker run -d --name bsz-redis -p 6379:6379 redis:8-alpine redis-server --appendonly yes --appendfsync everysec
+docker run -d --name bsz-valkey -p 6379:6379 valkey/valkey:9-alpine valkey-server --appendonly yes --appendfsync everysec
 
 # 統計 API のみ有効
 DATABASE_URL=postgres://bsz:bsz@127.0.0.1:5432/bsz \
-REDIS_URL=redis://127.0.0.1:6379 \
+VALKEY_URL=valkey://127.0.0.1:6379 \
   cargo run
 
 # Admin API を有効化
 DATABASE_URL=postgres://bsz:bsz@127.0.0.1:5432/bsz \
-REDIS_URL=redis://127.0.0.1:6379 \
+VALKEY_URL=valkey://127.0.0.1:6379 \
 ADMIN_TOKEN=$(openssl rand -hex 16) \
   cargo run
 ```
 
-起動時に `migrations/` の SQL マイグレーションを自動適用し、PostgreSQL から当日分の Redis カウンターを整合します。
+起動時に `migrations/` の SQL マイグレーションを自動適用し、PostgreSQL から当日分の Valkey カウンターを整合します。
 
 ## 環境変数
 
@@ -36,11 +36,11 @@ ADMIN_TOKEN=$(openssl rand -hex 16) \
 | `BIND` | リッスンアドレス全体（例：`127.0.0.1:12700`）。指定時は `PORT` より優先 | `0.0.0.0:<PORT>` |
 | `PORT` | 待ち受けポート | `12700` |
 | `DATABASE_URL` | PostgreSQL 接続文字列 | **必須** |
-| `REDIS_URL` | Redis 接続文字列 | `redis://127.0.0.1:6379` |
-| `REDIS_PREFIX` | Redis キープレフィックス | `bsz` |
+| `VALKEY_URL` | Valkey 接続文字列 | `valkey://127.0.0.1:6379` |
+| `VALKEY_PREFIX` | Valkey キープレフィックス | `bsz` |
 | `ADMIN_TOKEN` | 空でない場合 `/api/admin/*` をマウント（定数時間比較） | _（空 → マウントしない）_ |
 | `FLUSH_INTERVAL_MS` | 変更分を PostgreSQL へ書き出す間隔（ミリ秒） | `2000` |
-| `RECONCILE_INTERVAL_SECS` | Redis ↔ PostgreSQL 定期整合の間隔（秒） | `3600` |
+| `RECONCILE_INTERVAL_SECS` | Valkey ↔ PostgreSQL 定期整合の間隔（秒） | `3600` |
 | `STATS_TZ` | 日別集計の区切りタイムゾーン（例：`+08:00` / `Z`） | `+08:00` |
 | `RATE_LIMIT` | 公開 `/api` の IP あたり 10 秒間の最大リクエスト数（`0` で無効） | `120` |
 | `MAX_BODY_SIZE` | アップロードサイズ上限（例：`100MB`） | `100MB` |
@@ -98,7 +98,7 @@ curl http://localhost:12700/ping
 | POST | `/api/admin/keys/update` | サイト PV / UV を編集 |
 | POST | `/api/admin/keys/origin` | サイトの `allowed_origin` を設定・解除 |
 | POST | `/api/admin/keys/rename` | サイト名を変更 |
-| POST | `/api/admin/keys/merge` | サイトを統合（Redis HLL + ページ + 日別集計） |
+| POST | `/api/admin/keys/merge` | サイトを統合（Valkey HLL + ページ + 日別集計） |
 | DELETE | `/api/admin/keys?site_key=...` | サイト削除（`page_key` 指定時はページのみ削除） |
 | POST | `/api/admin/keys/batch-delete` | サイトを一括削除 |
 | GET | `/api/admin/pages?site_key=...&search=&sort=&order=&cursor=&count=N` | ページ一覧（`search` はパス一致、`sort` は `pv` / `path`） |
@@ -119,9 +119,10 @@ curl http://localhost:12700/ping
 
 ## ストレージと永続化
 
-- **Redis（ホットパス）**：1 回の `POST /api` をアトミックパイプラインで処理（`INCR` + 固定鍵 `SipHasher13(0, 0)` による `PFADD` + 当日カウンター）。表示 UV = `uv_base + PFCOUNT(hll)`。`appendonly yes --appendfsync everysec` を推奨。
+- **Valkey（ホットパス）**：1 回の `POST /api` をアトミックパイプラインで処理（`INCR` + 固定鍵 `SipHasher13(0, 0)` による `PFADD` + 当日カウンター）。表示 UV = `uv_base + PFCOUNT(hll)`。`appendonly yes --appendfsync everysec` を推奨。
 - **PostgreSQL（永続化・検索）**：`FLUSH_INTERVAL_MS`（既定 2 秒）ごとおよび SIGINT/SIGTERM 時に変更分をまとめて UPSERT。1 時間ごとの整合と日次ロールオーバーで HLL の `DUMP` を `sites.uv_hll` へ保存し、期限切れの日別キーと古いログを整理します。
-- **復旧**：Redis が空で再起動しても、起動時および定期整合で PostgreSQL からベースラインと `uv_hll` を自動復元します。
+- **復旧**：Valkey が空で再起動しても、起動時および定期整合で PostgreSQL からベースラインと `uv_hll` を自動復元します。
+- **クライアント**: Rust 側は `redis` クレート（RESP、`valkey://` をネイティブ認識）。Redis 7.2+ にも接続できるが、デフォルトイメージ・Compose・ドキュメントは Valkey 前提。
 
 ## 旧 SQLite (`data.db`) からの移行
 
@@ -129,7 +130,7 @@ curl http://localhost:12700/ping
 # まずドライランで確認
 busuanzi-rs migrate-sqlite /path/to/data.db --dry-run
 
-# サイト・ページ・訪問者ハッシュを移行（Redis HLL と uv_base へ投入し UV を連続維持）
+# サイト・ページ・訪問者ハッシュを移行（Valkey HLL と uv_base へ投入し UV を連続維持）
 busuanzi-rs migrate-sqlite /path/to/data.db
 
 # カウントのみ移行（訪問者ハッシュをスキップ）
@@ -149,8 +150,8 @@ busuanzi-rs migrate-sqlite /path/to/data.db --skip-visitors
 # ユニットテスト（外部サービス不要）
 cargo test --lib
 
-# 全テスト（ユニット + PostgreSQL/Redis 結合テスト。テスト DB を TRUNCATE します）
+# 全テスト（ユニット + PostgreSQL/Valkey 結合テスト。テスト DB を TRUNCATE します）
 TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/bsz_test \
-TEST_REDIS_URL=redis://127.0.0.1:6379 \
+TEST_VALKEY_URL=valkey://127.0.0.1:6379 \
   cargo test --locked
 ```

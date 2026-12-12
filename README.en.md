@@ -5,7 +5,7 @@
 
 [简体中文](README.md) · **English** · [日本語](README.ja.md)
 
-A minimal self-hosted website visitor counter, drop-in compatible with the original busuanzi script. The Rust + Axum backend uses Redis for real-time counters and HyperLogLog UV deduplication, and PostgreSQL for durable storage and daily aggregates. The frontend is split into an independent landing page and admin dashboard, shipped with a ready-to-run Docker Compose + Caddy stack.
+A minimal self-hosted website visitor counter, drop-in compatible with the original busuanzi script. The Rust + Axum backend uses Valkey for real-time counters and HyperLogLog UV deduplication, and PostgreSQL for durable storage and daily aggregates. The frontend is split into an independent landing page and admin dashboard, shipped with a ready-to-run Docker Compose + Caddy stack.
 
 ![screenshot](screenshot.avif)
 
@@ -22,13 +22,13 @@ A minimal self-hosted website visitor counter, drop-in compatible with the origi
 ```
 
 backend / landing / admin are **fully decoupled**:
-- **backend**: JSON API backed by PostgreSQL and Redis; horizontally scalable
+- **backend**: JSON API backed by PostgreSQL and Valkey; horizontally scalable
 - **landing**: static showcase + API integration guide + link to the console. Works without admin
 - **admin**: management console (overview, daily trends, site/page editing, Allowed-Origin rules, JSON snapshot export/import, sitemap sync, audit logs), only mounted when `ADMIN_TOKEN` is set
 
 ## Docker Compose deployment (recommended)
 
-`deploy/` bundles PostgreSQL 19 + Redis 8 (AOF everysec) + the Rust backend + Caddy (serving the landing page, `/dash/` admin SPA, and proxying `/api`):
+`deploy/` bundles PostgreSQL 19 + Valkey 9 (AOF everysec) + the Rust backend + Caddy (serving the landing page, `/dash/` admin SPA, and proxying `/api`):
 
 ```bash
 cd deploy
@@ -40,7 +40,7 @@ To let Caddy terminate HTTPS directly, set `CADDY_SITE=bsz.example.com` in `.env
 
 ### Migrating from legacy SQLite (`data.db`)
 
-v0.3 ships a built-in migration CLI that imports sites, pages, and historical visitor hashes (seeding Redis HLL + `uv_base` so returning visitors stay deduplicated and UV totals remain continuous):
+v0.3 ships a built-in migration CLI that imports sites, pages, and historical visitor hashes (seeding Valkey HLL + `uv_base` so returning visitors stay deduplicated and UV totals remain continuous):
 
 ```bash
 # Dry run first (writes nothing)
@@ -57,14 +57,14 @@ You can also upload a JSON snapshot or legacy `data.db` from the admin console u
 ## Local development
 
 ```bash
-# 1. Start PostgreSQL and Redis (e.g. via Docker)
+# 1. Start PostgreSQL and Valkey (e.g. via Docker)
 docker run -d --name bsz-pg -e POSTGRES_USER=bsz -e POSTGRES_PASSWORD=bsz -e POSTGRES_DB=bsz -p 5432:5432 postgres:19-alpine
-docker run -d --name bsz-redis -p 6379:6379 redis:8-alpine redis-server --appendonly yes --appendfsync everysec
+docker run -d --name bsz-valkey -p 6379:6379 valkey/valkey:9-alpine valkey-server --appendonly yes --appendfsync everysec
 
 # 2. Start the backend
 cd backend && \
   DATABASE_URL=postgres://bsz:bsz@127.0.0.1:5432/bsz \
-  REDIS_URL=redis://127.0.0.1:6379 \
+  VALKEY_URL=valkey://127.0.0.1:6379 \
   ADMIN_TOKEN=test-token cargo run
 
 # 3. Start landing
@@ -96,7 +96,7 @@ Besides the all-in-one Caddy stack, you can deploy each piece independently:
 | backend | `ghcr.io/adingapkgg/bsz` or Release binary | Docker Compose / VPS + Caddy |
 
 See also:
-- [Backend docs](backend/README.en.md) — env vars, PostgreSQL/Redis model, API contract, Caddy, systemd
+- [Backend docs](backend/README.en.md) — env vars, PostgreSQL/Valkey model, API contract, Caddy, systemd
 - [Landing docs](frontend/packages/landing/README.md) — static build & SEO
 - [Admin docs](frontend/packages/admin/README.md) — dashboard deployment & connections
 

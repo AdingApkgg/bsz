@@ -3,7 +3,7 @@ name = "busuanzi-rs"
 version = "0.3.0"
 edition = "2021"
 rust-version = "1.94"
-description = "Self-hosted busuanzi visitor statistics - PostgreSQL + Redis edition"
+description = "Self-hosted busuanzi visitor statistics - PostgreSQL + Valkey edition"
 repository = "https://github.com/AdingApkgg/bsz"
 license = "MIT"
 default-run = "busuanzi-rs"
@@ -23,6 +23,8 @@ sqlx = { version = "0.9", default-features = false, features = [
     "migrate",
     "macros",
 ] }
+# Valkey speaks RESP and the maintained Rust client is still the `redis` crate
+# (it accepts valkey:// URLs natively); there is no mature Valkey-native crate.
 redis = { version = "1.8", default-features = false, features = ["connection-manager", "tokio-comp", "script"] }
 siphasher = "1"
 md-5 = "0.10"
