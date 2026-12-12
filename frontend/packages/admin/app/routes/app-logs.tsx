@@ -17,47 +17,16 @@ import { TablePager } from "~/components/ui/TablePager";
 import { formatTimestamp, type LogEntry, listLogs, logActions } from "~/lib/api";
 import { LOGS_PAGE_SIZE } from "~/lib/config";
 import { type Connection, useActiveConnection } from "~/lib/connections";
-import { type DictKey, t, useT } from "~/lib/i18n";
+import { t, useT } from "~/lib/i18n";
+import { actionLabel, actionVariant, KNOWN_ACTIONS } from "~/lib/logActions";
 import { refreshNow, useAutoRefresh } from "~/lib/refresh";
 
 export function meta(): MetaDescriptor[] {
   return [{ title: `${t("logs.title")} · Busuanzi` }];
 }
 
-const KNOWN_ACTIONS = [
-  "create_site",
-  "delete_site",
-  "delete_page",
-  "edit_site",
-  "edit_page",
-  "rename_site",
-  "merge_site",
-  "import",
-  "export",
-  "batch_delete_sites",
-  "batch_delete_pages",
-  "set_origin",
-  "sync_upload",
-] as const;
-
-const KNOWN_ACTION_SET = new Set<string>(KNOWN_ACTIONS);
 const PAGE_SIZES = [20, 50, 100] as const;
 const ALL_ACTIONS_VALUE = "__all__";
-
-function actionLabel(action: string, translate: (key: DictKey) => string): string {
-  if (!KNOWN_ACTION_SET.has(action)) return action;
-  return translate(`log.action.${action}` as DictKey);
-}
-
-function actionVariant(action: string): "destructive" | "warning" | "info" | "primary" | "secondary" {
-  if (action.includes("delete")) return "destructive";
-  if (action.includes("import") || action.includes("merge") || action.includes("rename")) {
-    return "warning";
-  }
-  if (action.includes("edit") || action === "set_origin") return "info";
-  if (action === "create_site") return "primary";
-  return "secondary";
-}
 
 function parsePositiveInt(raw: string | null, fallback: number): number {
   if (!raw) return fallback;

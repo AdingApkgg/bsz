@@ -166,12 +166,11 @@ pub async fn update(
         }
         _ => return Ok(fail("invalid key_type")),
     }
-    st.log(
-        "edit_site",
-        format!("{} {} = {:?}", p.site_key, p.key_type, p.value),
-        ip,
-    )
-    .await;
+    let detail = match p.value {
+        Some(value) => format!("{} {} = {}", p.site_key, p.key_type, value),
+        None => format!("{} {} reset", p.site_key, p.key_type),
+    };
+    st.log("edit_site", detail, ip).await;
     Ok(ok(json!({ "success": true, "message": "updated" })))
 }
 
@@ -355,12 +354,12 @@ pub async fn batch_delete(
             deleted += 1;
         }
     }
-    st.log(
-        "batch_delete_sites",
-        format!("{} sites deleted", deleted),
-        ip,
-    )
-    .await;
+    let detail = if deleted == 1 {
+        "1 site deleted".to_string()
+    } else {
+        format!("{deleted} sites deleted")
+    };
+    st.log("batch_delete_sites", detail, ip).await;
     Ok(ok(json!({
         "success": true,
         "message": format!("批量删除 {} 个站点", deleted),
@@ -389,7 +388,10 @@ pub async fn set_origin(
         crate::store::origin::parse_allowed_origin(&p.origin).map_err(AppError::BadRequest)?;
     pg::set_origin(&st.pg, &p.site_key, origin.as_deref()).await?;
     st.origins.invalidate(&p.site_key);
-    st.log("set_origin", format!("{} -> {:?}", p.site_key, origin), ip)
-        .await;
+    let detail = match origin.as_deref() {
+        Some(origin) => format!("{} origin = {}", p.site_key, origin),
+        None => format!("{} origin cleared", p.site_key),
+    };
+    st.log("set_origin", detail, ip).await;
     Ok(ok(json!({ "success": true, "message": "updated" })))
 }

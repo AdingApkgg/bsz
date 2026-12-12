@@ -128,8 +128,11 @@ pub async fn update(
         counters::set_page_pv(&st, site, &p.page_key, pv).await?;
         pg::set_page_pv(&st.pg, site, &p.page_key, path, pv).await?;
     }
-    st.log("edit_page", format!("{} pv = {:?}", p.page_key, p.pv), ip)
-        .await;
+    let detail = match p.pv {
+        Some(pv) => format!("{} pv = {}", p.page_key, pv),
+        None => format!("{} pv unchanged", p.page_key),
+    };
+    st.log("edit_page", detail, ip).await;
     Ok(ok(json!({ "success": true, "message": "updated" })))
 }
 
@@ -154,12 +157,12 @@ pub async fn batch_delete(
         counters::delete_page_keys(&st, site, page_key).await?;
         deleted += pg::delete_page(&st.pg, site, page_key).await? as usize;
     }
-    st.log(
-        "batch_delete_pages",
-        format!("{} pages deleted", deleted),
-        ip,
-    )
-    .await;
+    let detail = if deleted == 1 {
+        "1 page deleted".to_string()
+    } else {
+        format!("{deleted} pages deleted")
+    };
+    st.log("batch_delete_pages", detail, ip).await;
     Ok(ok(json!({
         "success": true,
         "message": format!("批量删除 {} 个页面", deleted),

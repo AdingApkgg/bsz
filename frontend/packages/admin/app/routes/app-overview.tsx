@@ -25,6 +25,7 @@ import {
 } from "~/lib/api";
 import { useActiveConnection } from "~/lib/connections";
 import { t, useT } from "~/lib/i18n";
+import { actionLabel, actionVariant } from "~/lib/logActions";
 import { useAutoRefresh } from "~/lib/refresh";
 
 export function meta(): MetaDescriptor[] {
@@ -374,7 +375,7 @@ export default function Overview() {
               <ul className="divide-y divide-kumo-hairline">
                 {logs.data.map((log) => (
                   <li key={log.id} className="flex items-center gap-3 py-2 text-sm">
-                    <Badge variant="secondary">{log.action}</Badge>
+                    <Badge variant={actionVariant(log.action)}>{actionLabel(log.action, t)}</Badge>
                     <span
                       className="min-w-0 flex-1 truncate font-mono text-xs text-kumo-subtle"
                       title={log.detail}

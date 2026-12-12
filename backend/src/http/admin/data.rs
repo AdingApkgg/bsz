@@ -31,7 +31,8 @@ pub async fn export(State(st): State<Arc<Store>>, headers: HeaderMap) -> AppResu
     let snap = snapshot::export(&st).await?;
     let body =
         serde_json::to_vec(&snap).map_err(|e| AppError::BadRequest(format!("导出失败: {e}")))?;
-    st.log("export", "导出数据".to_string(), ip).await;
+    st.log("export", "export json (all sites)".to_string(), ip)
+        .await;
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "application/json")
