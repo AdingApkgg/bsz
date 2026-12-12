@@ -47,8 +47,9 @@ TEST_DATABASE_URL=postgres://... TEST_REDIS_URL=redis://... cargo test --locked
 - 主题靠 `<html data-mode="light|dark">`，跟随系统，没有手动开关；样式只用 Kumo 的语义 token（`bg-kumo-base`、`text-kumo-subtle`、`border-kumo-line`…），不写 `dark:` 变体。
 - Kumo 的 `Text` 组件没有 `className`；需要自定义样式时用原生标签 + token 类。
 - 弹层必须一直渲染，用 `open` 控制；`LayerCard` 不要嵌套。
+- Kumo `LayerDialog` 在运行时校验结构：`LayerDialog.Content` 的直接子元素只能是一个 `Title`、一个 `Body`、可选的 `Description` 和 `Actions`（表单放在 `Body` 里）；`LayerDialog.Actions` 里只能且必须是一个 `LayerDialog.Action`，取消 / 关闭按钮 Kumo 自己渲染。写错不是样式问题，是整页抛异常。
 - 用户说「用某个 UI 库」时，指的是那个真实的库本身（装包、用它自带的组件/CLI），不是照着它的样式手搓一套。
-- landing 的文案在 `app/i18n.ts`（zh / en / ja 三份都要补齐）；admin 的在 `app/lib/i18n.ts`。
+- landing 的文案在 `app/i18n.ts`（zh / en / ja 三份都要补齐）；admin 的公共文案在 `app/lib/i18n.ts`，各页面自己的文案放在 `app/lib/strings/<page>.ts`（由 `i18n.ts` 展开进 `dict`，en / ja 的键必须和 zh 一一对应，缺键会在 typecheck 报错）。
 - 环境变量一律 `VITE_` 前缀，构建期注入；admin 部署在子路径用 `BASE_PATH=/dash`。
 
 ## 文档

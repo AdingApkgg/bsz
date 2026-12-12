@@ -92,18 +92,24 @@ curl http://localhost:12700/ping
 | GET | `/api/admin/stats` | 総覧統計 |
 | GET | `/api/admin/stats/daily?days=30` | 全サイト日別 PV / UV 推移（最大 365 日・欠損日ゼロ埋め） |
 | GET | `/api/admin/sites/{site_key}/daily?days=30` | サイト別日別 PV / UV 推移 |
-| GET | `/api/admin/keys?cursor=&count=N` | サイト一覧（`page_count` と `allowed_origin` を含む） |
+| GET | `/api/admin/stats/sites/daily?days=7&limit=10` | 複数サイトの日別 PV（アクティブサイトのランキング） |
+| GET | `/api/admin/keys?search=&sort=&order=&cursor=&count=N` | サイト一覧（`search` はサイト key の部分一致、`sort` は `pv` / `uv` / `page_count` / `key`、`order` は `asc` / `desc`。`page_count` と `allowed_origin` を含む） |
+| POST | `/api/admin/keys/create` | サイト作成（`site_key` + 任意の `allowed_origin`） |
 | POST | `/api/admin/keys/update` | サイト PV / UV を編集 |
 | POST | `/api/admin/keys/origin` | サイトの `allowed_origin` を設定・解除 |
 | POST | `/api/admin/keys/rename` | サイト名を変更 |
 | POST | `/api/admin/keys/merge` | サイトを統合（Redis HLL + ページ + 日別集計） |
 | DELETE | `/api/admin/keys?site_key=...` | サイト削除（`page_key` 指定時はページのみ削除） |
 | POST | `/api/admin/keys/batch-delete` | サイトを一括削除 |
-| GET | `/api/admin/pages?site_key=...&cursor=&count=N` | ページ一覧 |
+| GET | `/api/admin/pages?site_key=...&search=&sort=&order=&cursor=&count=N` | ページ一覧（`search` はパス一致、`sort` は `pv` / `path`） |
+| GET | `/api/admin/pages/daily?page_key=...&days=30` | ページ別日別 PV 推移（ゼロ埋め） |
 | POST | `/api/admin/pages/update` | ページ PV を編集 |
 | POST | `/api/admin/pages/batch-delete` | ページを一括削除 |
-| GET | `/api/admin/logs?page=N&size=M` | 操作ログ（RFC 3339 UTC） |
+| GET | `/api/admin/logs?page=N&size=M&action=&search=` | 操作ログ（RFC 3339 UTC。`action` で操作絞り込み、`search` は詳細 / IP / 操作に一致） |
+| GET | `/api/admin/logs/actions` | 出現した操作種別の一覧 |
+| GET | `/api/admin/info` | 動作パラメータ（バージョン・稼働時間・タイムゾーン・レート制限など。秘密情報は含まない） |
 | GET | `/api/admin/export` | JSON スナップショットをダウンロード（`busuanzi-YYYYMMDD-HHMMSS.json`） |
+| GET | `/api/admin/export/csv?site_key=` | CSV をダウンロード（引数なし: 全サイト、`site_key` あり: そのサイトのページ） |
 | POST | `/api/admin/import` | JSON スナップショットまたは旧 SQLite `data.db` をアップロードして置換 |
 | POST | `/api/admin/sync/upload` | sitemap XML をアップロード（`sync_id` を返却） |
 | POST | `/api/admin/sync/ticket` | 60 秒有効の使い捨て SSE チケットを発行 |

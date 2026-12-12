@@ -92,18 +92,24 @@ All admin endpoints live under `/api/admin/` and require `Authorization: Bearer 
 | GET | `/api/admin/stats` | Overview stats |
 | GET | `/api/admin/stats/daily?days=30` | Global daily PV / UV series (zero-filled, max 365 days) |
 | GET | `/api/admin/sites/{site_key}/daily?days=30` | Per-site daily PV / UV series |
-| GET | `/api/admin/keys?cursor=&count=N` | List sites (includes `page_count` and `allowed_origin`) |
+| GET | `/api/admin/stats/sites/daily?days=7&limit=10` | Daily PV for several sites (active-site ranking) |
+| GET | `/api/admin/keys?search=&sort=&order=&cursor=&count=N` | List sites (`search` does a substring match on the site key; `sort` is `pv` / `uv` / `page_count` / `key`, `order` is `asc` / `desc`; includes `page_count` and `allowed_origin`) |
+| POST | `/api/admin/keys/create` | Create a site (`site_key` + optional `allowed_origin`) |
 | POST | `/api/admin/keys/update` | Edit site PV / UV |
 | POST | `/api/admin/keys/origin` | Set or clear a site's `allowed_origin` |
 | POST | `/api/admin/keys/rename` | Rename a site |
 | POST | `/api/admin/keys/merge` | Merge two sites (Redis HLL + pages + daily rows) |
 | DELETE | `/api/admin/keys?site_key=...` | Delete a site (or one page when `page_key` is given) |
 | POST | `/api/admin/keys/batch-delete` | Batch-delete sites |
-| GET | `/api/admin/pages?site_key=...&cursor=&count=N` | List pages |
+| GET | `/api/admin/pages?site_key=...&search=&sort=&order=&cursor=&count=N` | List pages (`search` matches the path; `sort` is `pv` / `path`) |
+| GET | `/api/admin/pages/daily?page_key=...&days=30` | Per-page daily PV series (zero-filled) |
 | POST | `/api/admin/pages/update` | Edit page PV |
 | POST | `/api/admin/pages/batch-delete` | Batch-delete pages |
-| GET | `/api/admin/logs?page=N&size=M` | Audit logs (RFC 3339 UTC timestamps) |
+| GET | `/api/admin/logs?page=N&size=M&action=&search=` | Audit logs (RFC 3339 UTC timestamps; `action` filters by action, `search` matches detail / IP / action) |
+| GET | `/api/admin/logs/actions` | Distinct action types seen in the logs |
+| GET | `/api/admin/info` | Runtime parameters (version, uptime, timezone, rate limit, …; no secrets) |
 | GET | `/api/admin/export` | Download JSON snapshot (`busuanzi-YYYYMMDD-HHMMSS.json`) |
+| GET | `/api/admin/export/csv?site_key=` | Download CSV (no parameter: all sites; with `site_key`: that site's pages) |
 | POST | `/api/admin/import` | Upload JSON snapshot or legacy SQLite `data.db` to replace data |
 | POST | `/api/admin/sync/upload` | Upload sitemap XML (returns `sync_id`) |
 | POST | `/api/admin/sync/ticket` | Issue a 60s single-use SSE ticket |

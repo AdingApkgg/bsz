@@ -92,18 +92,24 @@ curl http://localhost:12700/ping
 | GET | `/api/admin/stats` | 总览统计 |
 | GET | `/api/admin/stats/daily?days=30` | 全站每日 PV / UV 趋势（自动补零，最多 365 天） |
 | GET | `/api/admin/sites/{site_key}/daily?days=30` | 单站点每日 PV / UV 趋势 |
-| GET | `/api/admin/keys?cursor=&count=N` | 列出站点（含 `page_count` 与 `allowed_origin`） |
+| GET | `/api/admin/stats/sites/daily?days=7&limit=10` | 多个站点的每日 PV（活跃站点排行） |
+| GET | `/api/admin/keys?search=&sort=&order=&cursor=&count=N` | 列出站点（`search` 模糊匹配站点 key；`sort` 取 `pv` / `uv` / `page_count` / `key`，`order` 取 `asc` / `desc`；含 `page_count` 与 `allowed_origin`） |
+| POST | `/api/admin/keys/create` | 新建站点（`site_key` + 可选 `allowed_origin`） |
 | POST | `/api/admin/keys/update` | 编辑站点 PV / UV |
 | POST | `/api/admin/keys/origin` | 设置或清除站点 `allowed_origin` |
 | POST | `/api/admin/keys/rename` | 重命名站点 |
 | POST | `/api/admin/keys/merge` | 合并站点（Redis HLL + 页面 + 日汇总） |
 | DELETE | `/api/admin/keys?site_key=...` | 删除站点（带 `page_key` 时仅删除页面） |
 | POST | `/api/admin/keys/batch-delete` | 批量删除站点 |
-| GET | `/api/admin/pages?site_key=...&cursor=&count=N` | 列出页面 |
+| GET | `/api/admin/pages?site_key=...&search=&sort=&order=&cursor=&count=N` | 列出页面（`search` 匹配路径；`sort` 取 `pv` / `path`） |
+| GET | `/api/admin/pages/daily?page_key=...&days=30` | 单页面每日 PV 趋势（自动补零） |
 | POST | `/api/admin/pages/update` | 编辑页面 PV |
 | POST | `/api/admin/pages/batch-delete` | 批量删除页面 |
-| GET | `/api/admin/logs?page=N&size=M` | 操作日志（RFC 3339 UTC 时间戳） |
+| GET | `/api/admin/logs?page=N&size=M&action=&search=` | 操作日志（RFC 3339 UTC 时间戳；`action` 按操作过滤，`search` 匹配详情 / IP / 操作） |
+| GET | `/api/admin/logs/actions` | 出现过的操作类型列表 |
+| GET | `/api/admin/info` | 运行参数（版本、运行时长、时区、限流等，不含密钥） |
 | GET | `/api/admin/export` | 导出 JSON 快照（`busuanzi-YYYYMMDD-HHMMSS.json`） |
+| GET | `/api/admin/export/csv?site_key=` | 导出 CSV（不带参数：全站汇总；带 `site_key`：该站页面） |
 | POST | `/api/admin/import` | 上传 JSON 快照或旧版 SQLite `data.db` 替换数据 |
 | POST | `/api/admin/sync/upload` | 上传 sitemap XML（返回 `sync_id`） |
 | POST | `/api/admin/sync/ticket` | 换取 60 秒一次性 SSE ticket |
