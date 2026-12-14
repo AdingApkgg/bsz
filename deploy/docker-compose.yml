@@ -1,0 +1,98 @@
+services:
+  postgres:
+    image: postgres:19-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-bsz}
+      POSTGRES_USER: ${POSTGRES_USER:-bsz}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pg_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-bsz} -d ${POSTGRES_DB:-bsz}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  valkey:
+    image: valkey/valkey:9-alpine
+    restart: unless-stopped
+    command:
+      - valkey-server
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --save
+      - "60"
+      - "1000"
+      - --maxmemory-policy
+      - noeviction
+    volumes:
+      - valkey_data:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  busuanzi:
+    image: ${BSZ_BACKEND_IMAGE:-ghcr.io/adingapkgg/bsz:latest}
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    environment:
+      BIND: 0.0.0.0:12700
+      DATABASE_URL: postgres://${POSTGRES_USER:-bsz}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-bsz}
+      VALKEY_URL: valkey://valkey:6379
+      VALKEY_PREFIX: ${VALKEY_PREFIX:-bsz}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+      FLUSH_INTERVAL_MS: ${FLUSH_INTERVAL_MS:-2000}
+      RECONCILE_INTERVAL_SECS: ${RECONCILE_INTERVAL_SECS:-3600}
+      STATS_TZ: ${STATS_TZ:-+08:00}
+      RATE_LIMIT: ${RATE_LIMIT:-120}
+      MAX_BODY_SIZE: ${MAX_BODY_SIZE:-100MB}
+      LOG_RETENTION_DAYS: ${LOG_RETENTION_DAYS:-90}
+      RUST_LOG: ${RUST_LOG:-info}
+
+  web:
+    image: ${BSZ_WEB_IMAGE:-ghcr.io/adingapkgg/bsz-web:latest}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.web
+      args:
+        VITE_SITE_URL: ${VITE_SITE_URL:-https://bsz.example.com}
+        VITE_DEMO_API: ${VITE_DEMO_API:-}
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-}
+        VITE_ARTALK_SERVER: ${VITE_ARTALK_SERVER:-}
+        VITE_ARTALK_SITE_NAME: ${VITE_ARTALK_SITE_NAME:-}
+    restart: unless-stopped
+    depends_on:
+      busuanzi:
+        condition: service_healthy
+    environment:
+      CADDY_SITE: ${CADDY_SITE:-:8080}
+      BACKEND_UPSTREAM: busuanzi:12700
+      MAX_BODY_SIZE: ${MAX_BODY_SIZE:-100MB}
+    ports:
+      - "${WEB_LISTEN:-127.0.0.1:8873}:8080"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/ping"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+
+volumes:
+  pg_data:
+  valkey_data:
+  caddy_data:
+  caddy_config:

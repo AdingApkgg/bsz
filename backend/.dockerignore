@@ -1,0 +1,7 @@
+target
+*.db
+*.db-*
+*.log
+example
+tests
+README*.md

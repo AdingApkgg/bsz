@@ -17,7 +17,15 @@ import { useNavigate } from "react-router";
 import { setActive, useConnections } from "~/lib/connections";
 import { LOCALE_LIST, localeFullLabel, localeShortLabel, setLocale, useLocale, useT } from "~/lib/i18n";
 import { MOD_KEY_LABEL } from "~/lib/platform";
-import { refreshNow, setAutoRefresh, useAutoRefresh, useClock } from "~/lib/refresh";
+import {
+  REFRESH_INTERVAL_OPTIONS,
+  type RefreshIntervalMs,
+  refreshNow,
+  setAutoRefresh,
+  setRefreshInterval,
+  useAutoRefresh,
+  useClock,
+} from "~/lib/refresh";
 
 type Props = { onOpenCommand: () => void };
 
@@ -101,9 +109,15 @@ function ConnectionMenu() {
   );
 }
 
+function formatRefreshInterval(ms: RefreshIntervalMs, t: ReturnType<typeof useT>): string {
+  return ms >= 60_000
+    ? t("top.refresh_min", { n: Math.round(ms / 60_000) })
+    : t("top.refresh_sec", { n: Math.round(ms / 1000) });
+}
+
 function RefreshMenu() {
   const t = useT();
-  const { enabled, at } = useAutoRefresh();
+  const { enabled, intervalMs, at } = useAutoRefresh();
   const [spinning, setSpinning] = useState(false);
   const now = useClock(5000);
 
@@ -150,16 +164,24 @@ function RefreshMenu() {
             title={t("top.auto_refresh")}
           />
         </DropdownMenu.Trigger>
-        <DropdownMenu.Content align="end" className="w-72">
+        <DropdownMenu.Content align="end" className="w-64">
           <DropdownMenu.CheckboxItem checked={enabled} onCheckedChange={setAutoRefresh}>
             <span className="flex items-center gap-2">
               <span className="text-kumo-subtle">{stateIcon}</span>
               {t("top.auto_refresh")}
             </span>
           </DropdownMenu.CheckboxItem>
-          <div className="px-2 pt-1 pb-1 text-xs text-kumo-subtle">
-            {enabled ? t("top.auto_refresh_on") : t("top.auto_refresh_off")}
-          </div>
+          <DropdownMenu.Separator />
+          <div className="px-2 py-1 text-xs text-kumo-subtle">{t("top.refresh_interval")}</div>
+          {REFRESH_INTERVAL_OPTIONS.map((ms) => (
+            <DropdownMenu.Item
+              key={ms}
+              selected={enabled && intervalMs === ms}
+              onClick={() => setRefreshInterval(ms)}
+            >
+              {formatRefreshInterval(ms, t)}
+            </DropdownMenu.Item>
+          ))}
         </DropdownMenu.Content>
       </DropdownMenu>
     </div>

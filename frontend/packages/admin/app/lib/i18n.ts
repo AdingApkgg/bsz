@@ -9,6 +9,10 @@
 // render tree (api helpers, event handlers).
 
 import { useCallback, useSyncExternalStore } from "react";
+import { logsStrings } from "./strings/logs";
+import { overviewStrings } from "./strings/overview";
+import { siteStrings } from "./strings/site";
+import { sitesStrings } from "./strings/sites";
 
 export const dict = {
   zh: {
@@ -32,7 +36,7 @@ export const dict = {
 
     // welcome
     "welcome.title": "Busuanzi",
-    "welcome.subtitle": "网站访客统计 · 自托管 · 单二进制",
+    "welcome.subtitle": "网站访客统计 · 自托管",
     "welcome.no_conn_title": "添加第一个后端连接",
     "welcome.no_conn_body":
       "前端纯静态，需要指向你的 busuanzi 后端地址。后端 ADMIN_TOKEN 设了之后才能管理数据。",
@@ -47,12 +51,16 @@ export const dict = {
     "overview.pages": "页面",
     "overview.total_pv": "总 PV",
     "overview.total_uv": "总 UV",
-    "overview.top_sites": "Top 站点",
+    "overview.top_sites": "站点 PV 排行",
     "overview.pv_share": "PV 分布",
     "overview.recent_activity": "最近活动",
     "overview.no_activity": "暂无日志",
     "overview.other": "其他",
     "overview.no_admin_token": "当前连接未配置 admin token，无法查看统计数据。",
+    "overview.daily_trend": "每日趋势",
+    "trend.days_7": "7 天",
+    "trend.days_30": "30 天",
+    "trend.days_90": "90 天",
 
     // sites
     "sites.title": "站点",
@@ -84,6 +92,13 @@ export const dict = {
     "site.merge_target": "目标站点",
     "site.col_path": "路径",
     "site.not_found": "站点不存在：可能已被删除或重命名。",
+    "site.daily_trend": "每日趋势",
+    "site.origin_title": "来源限制（Allowed Origin）",
+    "site.origin_hint": "设置后仅接受来自该 Origin 的计数写入（留空不限制）。",
+    "site.origin_placeholder": "https://example.com",
+    "site.origin_clear": "清除限制",
+    "site.origin_saved": "已保存来源限制",
+    "site.origin_cleared": "已清除来源限制",
 
     // logs
     "logs.title": "操作日志",
@@ -101,13 +116,13 @@ export const dict = {
     "settings.appearance": "外观",
     "settings.data": "数据",
     "settings.add": "新增",
-    "settings.import_db": "导入 data.db",
-    "settings.export_db": "导出 data.db",
+    "settings.import_db": "导入快照或 data.db",
+    "settings.export_db": "导出快照",
     "settings.sitemap_sync": "Sitemap 同步",
     "settings.connections_hint": "管理你要连接的 busuanzi 后端。",
     "settings.no_connections": "暂无连接",
     "settings.no_admin_token_hint": "在当前连接配置 ADMIN_TOKEN 之后才能使用数据工具。",
-    "settings.export_hint": "下载 data.db 快照",
+    "settings.export_hint": "下载 JSON 数据快照",
     "settings.import_warn": "⚠ 将覆盖现有数据",
     "settings.import_btn": "导入",
     "settings.sync_hint": "从 sitemap 拉取 busuanzi.ibruce.info 历史数据（增量合并，不覆盖）。",
@@ -212,6 +227,33 @@ export const dict = {
     "log.action.export": "导出",
     "log.action.batch_delete_sites": "批量删除站点",
     "log.action.batch_delete_pages": "批量删除页面",
+    "log.action.set_origin": "来源限制",
+    "log.action.sync_upload": "上传 Sitemap",
+    "log.action.create_site": "新建站点",
+
+    // refresh interval & shared actions
+    "top.refresh_interval": "刷新间隔",
+    "top.refresh_sec": "每 {{n}} 秒",
+    "top.refresh_min": "每 {{n}} 分钟",
+    "common.page_size": "每页 {{n}} 条",
+    "common.export_csv": "导出 CSV",
+
+    // settings: system status & csv
+    "settings.export_csv": "导出站点 CSV",
+    "settings.system_title": "运行状态",
+    "settings.system_hint": "当前连接后端的非敏感运行参数。",
+    "settings.system_version": "后端版本",
+    "settings.system_uptime": "已运行",
+    "settings.system_tz": "统计时区",
+    "settings.system_flush": "落盘间隔",
+    "settings.system_reconcile": "对账间隔",
+    "settings.system_rate_limit": "接口限流",
+    "settings.system_rate_limit_value": "{{n}} 次 / 10 秒",
+    "settings.system_max_body": "最大请求体",
+    "settings.system_log_retention": "日志保留",
+    "settings.system_log_retention_value": "{{n}} 天",
+    "settings.system_valkey_prefix": "Valkey 前缀",
+    "settings.system_error": "无法读取后端运行信息",
 
     // command palette
     "cmd.title": "命令",
@@ -223,7 +265,13 @@ export const dict = {
     "cmd.go_settings": "前往设置",
     "cmd.toggle_theme": "切换主题",
     "cmd.toggle_lang": "切换语言",
-    "cmd.export": "导出 data.db",
+    "cmd.export": "导出数据快照",
+    "cmd.export_csv": "导出站点 CSV",
+
+    ...overviewStrings.zh,
+    ...sitesStrings.zh,
+    ...siteStrings.zh,
+    ...logsStrings.zh,
   },
   en: {
     "nav.overview": "Overview",
@@ -242,7 +290,7 @@ export const dict = {
     "theme.dark": "Dark",
 
     "welcome.title": "Busuanzi",
-    "welcome.subtitle": "Self-hosted visitor counter · single binary",
+    "welcome.subtitle": "Self-hosted visitor counter",
     "welcome.no_conn_title": "Add your first backend",
     "welcome.no_conn_body":
       "This is a static frontend — it needs to know where your backend is. Backend must have ADMIN_TOKEN set for admin features.",
@@ -263,6 +311,10 @@ export const dict = {
     "overview.no_activity": "No activity yet",
     "overview.other": "Other",
     "overview.no_admin_token": "This connection has no admin token — stats unavailable.",
+    "overview.daily_trend": "Daily trend",
+    "trend.days_7": "7d",
+    "trend.days_30": "30d",
+    "trend.days_90": "90d",
 
     "sites.title": "Sites",
     "sites.search_placeholder": "Filter sites…",
@@ -292,6 +344,14 @@ export const dict = {
     "site.merge_target": "Target site",
     "site.col_path": "Path",
     "site.not_found": "Site not found: it may have been deleted or renamed.",
+    "site.daily_trend": "Daily trend",
+    "site.origin_title": "Allowed origin",
+    "site.origin_hint":
+      "When set, only counting writes from this Origin are accepted (blank = unrestricted).",
+    "site.origin_placeholder": "https://example.com",
+    "site.origin_clear": "Clear",
+    "site.origin_saved": "Allowed origin saved",
+    "site.origin_cleared": "Allowed origin cleared",
 
     "logs.title": "Activity log",
     "logs.col_time": "Time",
@@ -307,13 +367,13 @@ export const dict = {
     "settings.appearance": "Appearance",
     "settings.data": "Data",
     "settings.add": "Add",
-    "settings.import_db": "Import data.db",
-    "settings.export_db": "Export data.db",
+    "settings.import_db": "Import snapshot or data.db",
+    "settings.export_db": "Export snapshot",
     "settings.sitemap_sync": "Sitemap sync",
     "settings.connections_hint": "Manage which busuanzi backends you connect to.",
     "settings.no_connections": "No connections yet",
     "settings.no_admin_token_hint": "Configure ADMIN_TOKEN on the active connection to enable data tools.",
-    "settings.export_hint": "Download a snapshot of data.db",
+    "settings.export_hint": "Download a JSON snapshot",
     "settings.import_warn": "⚠ Overwrites existing data",
     "settings.import_btn": "Import",
     "settings.sync_hint":
@@ -416,6 +476,31 @@ export const dict = {
     "log.action.export": "Export",
     "log.action.batch_delete_sites": "Batch delete sites",
     "log.action.batch_delete_pages": "Batch delete pages",
+    "log.action.set_origin": "Allowed origin",
+    "log.action.sync_upload": "Sitemap upload",
+    "log.action.create_site": "Create site",
+
+    "top.refresh_interval": "Refresh interval",
+    "top.refresh_sec": "Every {{n}}s",
+    "top.refresh_min": "Every {{n}}m",
+    "common.page_size": "{{n}} / page",
+    "common.export_csv": "Export CSV",
+
+    "settings.export_csv": "Export sites CSV",
+    "settings.system_title": "Server status",
+    "settings.system_hint": "Non-secret runtime parameters reported by the connected backend.",
+    "settings.system_version": "Backend version",
+    "settings.system_uptime": "Uptime",
+    "settings.system_tz": "Stats timezone",
+    "settings.system_flush": "Flush interval",
+    "settings.system_reconcile": "Reconcile interval",
+    "settings.system_rate_limit": "Rate limit",
+    "settings.system_rate_limit_value": "{{n}} req / 10s",
+    "settings.system_max_body": "Max body size",
+    "settings.system_log_retention": "Log retention",
+    "settings.system_log_retention_value": "{{n}} days",
+    "settings.system_valkey_prefix": "Valkey prefix",
+    "settings.system_error": "Could not load server status",
 
     "cmd.title": "Commands",
     "cmd.placeholder": "Type a command or search sites…",
@@ -426,7 +511,13 @@ export const dict = {
     "cmd.go_settings": "Go to settings",
     "cmd.toggle_theme": "Toggle theme",
     "cmd.toggle_lang": "Toggle language",
-    "cmd.export": "Export data.db",
+    "cmd.export": "Export snapshot",
+    "cmd.export_csv": "Export sites CSV",
+
+    ...overviewStrings.en,
+    ...sitesStrings.en,
+    ...siteStrings.en,
+    ...logsStrings.en,
   },
   ja: {
     "nav.overview": "概要",
@@ -445,7 +536,7 @@ export const dict = {
     "theme.dark": "ダーク",
 
     "welcome.title": "Busuanzi",
-    "welcome.subtitle": "セルフホスト型訪問カウンター・シングルバイナリ",
+    "welcome.subtitle": "セルフホスト型訪問カウンター",
     "welcome.no_conn_title": "最初のバックエンド接続を追加",
     "welcome.no_conn_body":
       "これは静的フロントエンドです — バックエンドのURLを指定する必要があります。管理機能にはバックエンドで ADMIN_TOKEN を設定してください。",
@@ -466,6 +557,10 @@ export const dict = {
     "overview.no_activity": "アクティビティがありません",
     "overview.other": "その他",
     "overview.no_admin_token": "この接続には管理トークンが設定されていません — 統計を表示できません。",
+    "overview.daily_trend": "日別推移",
+    "trend.days_7": "7日",
+    "trend.days_30": "30日",
+    "trend.days_90": "90日",
 
     "sites.title": "サイト",
     "sites.search_placeholder": "サイトをフィルタ…",
@@ -495,6 +590,13 @@ export const dict = {
     "site.merge_target": "マージ先サイト",
     "site.col_path": "パス",
     "site.not_found": "サイトが見つかりません。削除または名前変更された可能性があります。",
+    "site.daily_trend": "日別推移",
+    "site.origin_title": "許可オリジン（Allowed Origin）",
+    "site.origin_hint": "設定するとこの Origin からのカウント書き込みのみを受け付けます（空欄で制限なし）。",
+    "site.origin_placeholder": "https://example.com",
+    "site.origin_clear": "制限を解除",
+    "site.origin_saved": "許可オリジンを保存しました",
+    "site.origin_cleared": "許可オリジンを解除しました",
 
     "logs.title": "アクティビティログ",
     "logs.col_time": "時刻",
@@ -510,13 +612,13 @@ export const dict = {
     "settings.appearance": "外観",
     "settings.data": "データ",
     "settings.add": "追加",
-    "settings.import_db": "data.db をインポート",
-    "settings.export_db": "data.db をエクスポート",
+    "settings.import_db": "スナップショット / data.db をインポート",
+    "settings.export_db": "スナップショットをエクスポート",
     "settings.sitemap_sync": "サイトマップ同期",
     "settings.connections_hint": "接続する busuanzi バックエンドを管理します。",
     "settings.no_connections": "接続がありません",
     "settings.no_admin_token_hint": "データツールを使うには、現在の接続に ADMIN_TOKEN を設定してください。",
-    "settings.export_hint": "data.db のスナップショットをダウンロード",
+    "settings.export_hint": "JSON スナップショットをダウンロード",
     "settings.import_warn": "⚠ 既存データを上書きします",
     "settings.import_btn": "インポート",
     "settings.sync_hint":
@@ -619,6 +721,31 @@ export const dict = {
     "log.action.export": "エクスポート",
     "log.action.batch_delete_sites": "サイトを一括削除",
     "log.action.batch_delete_pages": "ページを一括削除",
+    "log.action.set_origin": "許可オリジン",
+    "log.action.sync_upload": "Sitemap アップロード",
+    "log.action.create_site": "サイトを作成",
+
+    "top.refresh_interval": "更新間隔",
+    "top.refresh_sec": "{{n}} 秒ごと",
+    "top.refresh_min": "{{n}} 分ごと",
+    "common.page_size": "{{n}} 件/頁",
+    "common.export_csv": "CSV エクスポート",
+
+    "settings.export_csv": "サイト CSV を出力",
+    "settings.system_title": "サーバー状態",
+    "settings.system_hint": "接続中バックエンドの非機密ランタイム設定です。",
+    "settings.system_version": "バックエンド版",
+    "settings.system_uptime": "稼働時間",
+    "settings.system_tz": "集計タイムゾーン",
+    "settings.system_flush": "フラッシュ間隔",
+    "settings.system_reconcile": "整合チェック間隔",
+    "settings.system_rate_limit": "レート制限",
+    "settings.system_rate_limit_value": "{{n}} 回 / 10 秒",
+    "settings.system_max_body": "最大リクエストサイズ",
+    "settings.system_log_retention": "ログ保持期間",
+    "settings.system_log_retention_value": "{{n}} 日",
+    "settings.system_valkey_prefix": "Valkey プレフィックス",
+    "settings.system_error": "サーバー状態を読み込めませんでした",
 
     "cmd.title": "コマンド",
     "cmd.placeholder": "コマンドを入力またはサイトを検索…",
@@ -629,11 +756,23 @@ export const dict = {
     "cmd.go_settings": "設定へ",
     "cmd.toggle_theme": "テーマを切り替え",
     "cmd.toggle_lang": "言語を切り替え",
-    "cmd.export": "data.db をエクスポート",
+    "cmd.export": "スナップショットをエクスポート",
+    "cmd.export_csv": "サイト CSV をエクスポート",
+
+    ...overviewStrings.ja,
+    ...sitesStrings.ja,
+    ...siteStrings.ja,
+    ...logsStrings.ja,
   },
 } as const;
 export type Locale = keyof typeof dict;
 export type DictKey = keyof (typeof dict)["zh"];
+
+// Compile-time guard: en and ja must cover every key in zh.
+type _CheckEn = (typeof dict)["en"] extends Record<DictKey, string> ? true : never;
+type _CheckJa = (typeof dict)["ja"] extends Record<DictKey, string> ? true : never;
+const _parity: [_CheckEn, _CheckJa] = [true, true];
+void _parity;
 
 export const LOCALE_LIST: readonly Locale[] = ["zh", "en", "ja"] as const;
 

@@ -1,0 +1,25 @@
+# Standalone API-only Caddy reverse proxy example
+# (when landing and admin are hosted separately on Cloudflare Pages / GitHub Pages).
+# For all-in-one deployment (landing + /dash + /api), see deploy/Caddyfile.
+
+api.bsz.example.com {
+	header {
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	@api path /api /api/* /ping
+	handle @api {
+		request_body {
+			max_size 100MB
+		}
+		reverse_proxy 127.0.0.1:12700 {
+			flush_interval -1
+		}
+	}
+
+	handle {
+		respond 404
+	}
+}

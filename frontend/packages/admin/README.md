@@ -7,17 +7,17 @@ Busuanzi 管理后台 SPA — 设计上挂在 dash 子域（如 `dash.bsz.exampl
 ## 路由
 
 - `/welcome` — 首次添加后端连接
-- `/app/overview` — 总览（统计卡 + Top 站点柱状图 + PV 分布环形图 + 最近活动）
-- `/app/sites` — 站点列表（搜索 / 排序 / 分页 / 批量删除）
-- `/app/sites/:siteKey` — 站点详情（内联编辑 PV/UV + 页面表 + 危险区）
-- `/app/logs` — 活动日志
-- `/app/settings` — 连接管理 + 外观 + 数据工具（import / export / sitemap 同步）
+- `/app/overview` — 总览（统计卡带近 7/30/90 天环比 + 每日 PV/UV 趋势图或表格 + Top 站点柱状图 + PV 分布环形图 + 近 7 天活跃站点 + 最近活动）
+- `/app/sites` — 站点列表（服务端搜索 / 排序 / 分页，7 天趋势迷你图，来源限制标记，新建站点，CSV 导出，批量删除）
+- `/app/sites/:siteKey` — 站点详情（内联编辑 PV/UV 带环比 + 每日趋势图或表格 + 接入代码片段 + 允许来源限制 + 页面表（服务端搜索 / 排序 / 分页、单页趋势、批量删除）+ 危险区）
+- `/app/logs` — 活动日志（服务端搜索 + 按操作筛选 + 分页，时间按本地时区显示）
+- `/app/settings` — 连接管理 + 外观 + 运行状态（`/api/admin/info`）+ 数据工具（import / JSON 快照与 CSV 导出 / sitemap 同步）
 
-⌘K / Ctrl+K 命令面板覆盖所有导航 + 语言切换 + 数据导出 + 按站点 key 跳转。
+⌘K / Ctrl+K 命令面板覆盖所有导航 + 语言切换 + 数据导出，输入时会实时搜索后端的站点并直接跳转。
 
 ## 自动刷新
 
-总览、站点、日志这些只读页面每 30 秒自动重新拉一次数据，顶栏显示「N 秒前更新」和手动刷新按钮；计时器菜单里可以关掉（记住在 localStorage）。标签页切到后台时暂停，回到前台立刻刷新一次。
+总览、站点、日志这些只读页面默认每 30 秒自动重新拉一次数据，顶栏显示「N 秒前更新」和手动刷新按钮；计时器菜单里可以关掉或改成 10 秒 / 30 秒 / 1 分钟 / 5 分钟（都记在 localStorage）。标签页切到后台时暂停，回到前台立刻刷新一次。列表页的搜索、排序、分页条件都同步在 URL 上，刷新和分享链接不丢状态。
 
 ## 环境变量
 
@@ -87,26 +87,25 @@ Output directory：`frontend/packages/admin/dist`
 
 CF Pages → 项目 → Custom domains 加 `dash.bsz.example.com`。
 
-### nginx (自托管)
+### Caddy (自托管)
 
-```nginx
-server {
-  server_name dash.bsz.example.com;
-  root /var/www/admin;
-  index index.html;
-  location / {
-    # SPA fallback — 所有未命中文件的请求都返回 index.html
-    try_files $uri $uri/ /index.html;
-  }
+```caddyfile
+dash.bsz.example.com {
+  root * /var/www/admin
+  encode zstd gzip
+  try_files {path} /index.html
+  file_server
 }
 ```
 
-挂在子路径（`https://bsz.example.com/dash/`）时用 `BASE_PATH=/dash bun run build`，nginx 里 `location /dash/ { try_files $uri $uri/ /dash/index.html; }`。完整示例见 [`backend/example/nginx-all-in-one.conf`](../../backend/example/nginx-all-in-one.conf)。
+挂在子路径（`https://bsz.example.com/dash/`）时用 `BASE_PATH=/dash bun run build`，完整一体化配置见 [`deploy/Caddyfile`](../../../deploy/Caddyfile) 与 [`backend/example/Caddyfile`](../../../backend/example/Caddyfile)。
 
 ## 与后端的契约
 
-- `Authorization: Bearer <token>` header 做鉴权
-- SSE 端点（sitemap 同步）回退到 `?token=<token>` query（`EventSource` 无法设 header）
+- `Authorization: Bearer <token>`（或 `X-Admin-Token`）header 做鉴权；不再使用 URL query 传 token
+- SSE 端点（sitemap 同步）先调 `POST /api/admin/sync/ticket` 换取 60 秒一次性 ticket，再以 `?ticket=<ticket>` 建立 `EventSource`
+- 导出接口返回 JSON 快照（`busuanzi-YYYYMMDD-HHMMSS.json`），导入同时兼容 JSON 快照和旧版 SQLite `data.db`
+- 列表接口支持服务端 `search` / `sort` / `order`（`/keys`、`/pages`、`/logs`），趋势数据来自 `/stats/daily`、`/sites/{site_key}/daily`、`/pages/daily`、`/stats/sites/daily`
 
 详见 [app/lib/api.ts](app/lib/api.ts)。
 

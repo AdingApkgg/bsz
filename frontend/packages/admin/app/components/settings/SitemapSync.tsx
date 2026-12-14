@@ -91,25 +91,25 @@ export function SitemapSync() {
     setRunning(true);
 
     let streamUrl: string;
-    if (file) {
-      addLine(t("settings.parsing_xml"));
-      const fd = new FormData();
-      fd.append("file", file);
-      try {
+    try {
+      if (file) {
+        addLine(t("settings.parsing_xml"));
+        const fd = new FormData();
+        fd.append("file", file);
         const r = await api.upload<SyncUpload>("/sync/upload", fd);
         // sync_id / url_count sit at the top level today; merging `data` also accepts a nested shape.
         const upload = { ...r, ...(r.data ?? {}) } as SyncUpload;
         if (!r.success || !upload.sync_id) throw new Error(r.message ?? t("common.upload_failed"));
         addLine(t("settings.found_urls", { n: upload.url_count ?? 0 }));
-        streamUrl = syncEventSourceUrl({ sync_id: upload.sync_id, concurrency: level });
-      } catch (err: unknown) {
-        addLine(err instanceof Error ? err.message : t("common.upload_failed"), "error");
-        setRunning(false);
-        return;
+        streamUrl = await syncEventSourceUrl({ sync_id: upload.sync_id, concurrency: level });
+      } else {
+        addLine(t("settings.fetching_sitemap"));
+        streamUrl = await syncEventSourceUrl({ sitemap_url: sitemapUrl, concurrency: level });
       }
-    } else {
-      addLine(t("settings.fetching_sitemap"));
-      streamUrl = syncEventSourceUrl({ sitemap_url: sitemapUrl, concurrency: level });
+    } catch (err: unknown) {
+      addLine(err instanceof Error ? err.message : t("common.upload_failed"), "error");
+      setRunning(false);
+      return;
     }
 
     const source = new EventSource(streamUrl);

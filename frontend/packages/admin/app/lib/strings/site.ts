@@ -1,0 +1,92 @@
+// Feature-scoped strings for the site detail route, spread into `app/lib/i18n.ts`.
+// Keep `en` and `ja` keys identical to `zh`.
+
+const zh = {
+  "site.view_chart": "图表",
+  "site.view_table": "表格",
+  "site.col_day": "日期",
+  "site.period_summary": "近 {{days}} 天 {{pv}} PV · {{uv}} UV · 日均 {{avg}} PV",
+  "site.delta_vs_prev": "环比 {{delta}}",
+  "site.pages_search_placeholder": "搜索页面路径…",
+  "site.pages_sort": "排序",
+  "site.pages_clear_search": "清除搜索",
+  "site.pages_empty_search": "没有匹配的页面",
+  "site.pages_select_all": "全选本页页面",
+  "site.pages_select_one": "选择页面 {{path}}",
+  "site.pages_selected": "已选",
+  "site.pages_batch_delete": "批量删除",
+  "site.pages_batch_delete_hint": "将永久删除所选页面的访问统计，无法撤销。",
+  "site.page_trend_btn": "趋势",
+  "site.page_trend_title": "页面日趋势",
+  "site.page_trend_total": "窗口总 PV",
+  "site.page_trend_avg": "日均 PV",
+  "site.page_trend_peak": "峰值日",
+  "site.page_trend_empty": "该时间范围内暂无访问记录",
+  "site.embed_title": "接入代码",
+  "site.embed_hint": "已填入当前后端地址与站点域名，可直接复制到页面或终端验证。",
+  "site.embed_copy": "复制代码",
+  "site.embed_copied": "已复制",
+  "site.embed_origin_note": "该站点已配置来源限制（{{origin}}），浏览器外测试需携带对应 Origin 请求头。",
+} as const;
+
+type Key = keyof typeof zh;
+
+const en = {
+  "site.view_chart": "Chart",
+  "site.view_table": "Table",
+  "site.col_day": "Date",
+  "site.period_summary": "Last {{days}}d: {{pv}} PV · {{uv}} UV · {{avg}} PV/day",
+  "site.delta_vs_prev": "{{delta}} vs prev",
+  "site.pages_search_placeholder": "Search page path…",
+  "site.pages_sort": "Sort",
+  "site.pages_clear_search": "Clear search",
+  "site.pages_empty_search": "No matching pages",
+  "site.pages_select_all": "Select all pages on this page",
+  "site.pages_select_one": "Select page {{path}}",
+  "site.pages_selected": "selected",
+  "site.pages_batch_delete": "Delete selected",
+  "site.pages_batch_delete_hint": "Permanently deletes view counts for the selected pages.",
+  "site.page_trend_btn": "Trend",
+  "site.page_trend_title": "Page daily trend",
+  "site.page_trend_total": "Window PV",
+  "site.page_trend_avg": "Daily avg",
+  "site.page_trend_peak": "Peak day",
+  "site.page_trend_empty": "No views recorded in this window",
+  "site.embed_title": "Integration snippet",
+  "site.embed_hint": "Pre-filled with the active backend URL and this site key.",
+  "site.embed_copy": "Copy snippet",
+  "site.embed_copied": "Copied",
+  "site.embed_origin_note":
+    "Origin restriction is active ({{origin}}); non-browser requests must send a matching Origin header.",
+} as const satisfies Record<Key, string>;
+
+const ja = {
+  "site.view_chart": "グラフ",
+  "site.view_table": "表",
+  "site.col_day": "日付",
+  "site.period_summary": "直近 {{days}} 日: {{pv}} PV · {{uv}} UV · 1日平均 {{avg}} PV",
+  "site.delta_vs_prev": "前期比 {{delta}}",
+  "site.pages_search_placeholder": "ページパスを検索…",
+  "site.pages_sort": "並び替え",
+  "site.pages_clear_search": "検索をクリア",
+  "site.pages_empty_search": "一致するページがありません",
+  "site.pages_select_all": "このページの全項目を選択",
+  "site.pages_select_one": "ページ {{path}} を選択",
+  "site.pages_selected": "件選択中",
+  "site.pages_batch_delete": "一括削除",
+  "site.pages_batch_delete_hint": "選択したページの閲覧データを完全に削除します。",
+  "site.page_trend_btn": "推移",
+  "site.page_trend_title": "ページ日次推移",
+  "site.page_trend_total": "期間合計 PV",
+  "site.page_trend_avg": "1日平均",
+  "site.page_trend_peak": "ピーク日",
+  "site.page_trend_empty": "この期間のアクセス記録はありません",
+  "site.embed_title": "組み込みコード",
+  "site.embed_hint": "接続中のバックエンド URL とサイトキーを入力済みです。",
+  "site.embed_copy": "コピー",
+  "site.embed_copied": "コピー済み",
+  "site.embed_origin_note":
+    "オリジン制限（{{origin}}）が有効です。curl 等から検証する場合は Origin ヘッダーを付けてください。",
+} as const satisfies Record<Key, string>;
+
+export const siteStrings = { zh, en, ja } as const;

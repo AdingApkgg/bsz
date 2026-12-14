@@ -4,16 +4,19 @@ import { Button } from "@cloudflare/kumo/components/button";
 import { Empty } from "@cloudflare/kumo/components/empty";
 import { InlineCopyText } from "@cloudflare/kumo/components/inline-copy-text";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
+import { SkeletonLine } from "@cloudflare/kumo/components/loader";
 import { Text } from "@cloudflare/kumo/components/text";
 import { KeyIcon, PlusIcon } from "@phosphor-icons/react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { MetaDescriptor } from "react-router";
 import { PageHeader } from "~/components/app-shell/PageHeader";
 import { ConnectionDialog } from "~/components/settings/ConnectionDialog";
 import { ExportSection, ImportSection } from "~/components/settings/DataTools";
 import { SitemapSync } from "~/components/settings/SitemapSync";
+import { type SystemInfo, systemInfo } from "~/lib/api";
 import { type Connection, setActive, useActiveConnection, useConnections } from "~/lib/connections";
 import { LOCALE_LIST, localeFullLabel, setLocale, t, useLocale, useT } from "~/lib/i18n";
+import { useAutoRefresh } from "~/lib/refresh";
 
 export function meta(): MetaDescriptor[] {
   return [{ title: `${t("settings.title")} · Busuanzi` }];
@@ -44,6 +47,7 @@ export default function Settings() {
         </div>
         <div className="space-y-6">
           <AppearanceCard />
+          <SystemStatusCard />
         </div>
       </div>
     </div>
@@ -177,6 +181,141 @@ function AppearanceCard() {
           </Button>
         ))}
       </div>
+    </LayerCard>
+  );
+}
+
+function formatDuration(secs: number): string {
+  const s = Math.max(0, Math.floor(secs));
+  const days = Math.floor(s / 86_400);
+  const hours = Math.floor((s % 86_400) / 3600);
+  const mins = Math.floor((s % 3600) / 60);
+  if (days > 0) return `${days}d ${hours}h`;
+  if (hours > 0) return `${hours}h ${mins}m`;
+  if (mins > 0) return `${mins}m ${s % 60}s`;
+  return `${s}s`;
+}
+
+function formatMs(ms: number): string {
+  if (ms >= 1000 && ms % 1000 === 0) return `${ms / 1000}s`;
+  return `${ms}ms`;
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024)
+    return `${(bytes / (1024 * 1024)).toFixed(bytes % (1024 * 1024) === 0 ? 0 : 1)} MB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(bytes % 1024 === 0 ? 0 : 1)} KB`;
+  return `${bytes} B`;
+}
+
+function SystemStatusCard() {
+  const t = useT();
+  const conn = useActiveConnection();
+  const { tick } = useAutoRefresh();
+  const [retry, setRetry] = useState(0);
+  const [info, setInfo] = useState<SystemInfo | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const token = conn?.token ?? "";
+  const baseUrl = conn?.baseUrl ?? "";
+
+  useEffect(() => {
+    void tick;
+    void retry;
+    if (!token || !baseUrl) {
+      setInfo(null);
+      setError(null);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    systemInfo()
+      .then((data) => {
+        if (!cancelled) setInfo(data);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setError(err instanceof Error ? err.message : t("settings.system_error"));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, baseUrl, tick, retry, t]);
+
+  if (!token) return null;
+
+  const rows = info
+    ? [
+        { label: t("settings.system_version"), value: `v${info.version}`, mono: true },
+        { label: t("settings.system_uptime"), value: formatDuration(info.uptime_secs), mono: true },
+        { label: t("settings.system_tz"), value: info.stats_tz, mono: true },
+        { label: t("settings.system_flush"), value: formatMs(info.flush_interval_ms), mono: true },
+        {
+          label: t("settings.system_reconcile"),
+          value: formatDuration(info.reconcile_interval_secs),
+          mono: true,
+        },
+        {
+          label: t("settings.system_rate_limit"),
+          value: t("settings.system_rate_limit_value", { n: info.rate_limit_per_10s }),
+          mono: false,
+        },
+        { label: t("settings.system_max_body"), value: formatBytes(info.max_body_size), mono: true },
+        {
+          label: t("settings.system_log_retention"),
+          value: t("settings.system_log_retention_value", { n: info.log_retention_days }),
+          mono: false,
+        },
+        { label: t("settings.system_valkey_prefix"), value: info.valkey_prefix, mono: true },
+      ]
+    : [];
+
+  return (
+    <LayerCard className="flex flex-col gap-4 p-5">
+      <div className="space-y-0.5">
+        <Text variant="heading" as="h2">
+          {t("settings.system_title")}
+        </Text>
+        <Text variant="secondary" size="xs" as="p">
+          {t("settings.system_hint")}
+        </Text>
+      </div>
+
+      {error ? (
+        <div className="flex flex-col gap-2">
+          <Banner variant="error" title={t("settings.system_error")} description={error} />
+          <div>
+            <Button size="sm" variant="outline" onClick={() => setRetry((n) => n + 1)}>
+              {t("common.refresh")}
+            </Button>
+          </div>
+        </div>
+      ) : loading && !info ? (
+        <div className="space-y-2.5">
+          <SkeletonLine />
+          <SkeletonLine />
+          <SkeletonLine />
+          <SkeletonLine />
+        </div>
+      ) : info ? (
+        <dl className="divide-y divide-kumo-hairline text-sm">
+          {rows.map((row) => (
+            <div
+              key={row.label}
+              className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0"
+            >
+              <dt className="text-kumo-subtle">{row.label}</dt>
+              <dd className={row.mono ? "font-mono text-kumo-default tabular" : "text-kumo-default tabular"}>
+                {row.value}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
     </LayerCard>
   );
 }

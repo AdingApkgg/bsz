@@ -1,0 +1,13 @@
+.git
+.github
+.claude
+target
+backend/target
+frontend/node_modules
+frontend/packages/*/node_modules
+frontend/packages/*/dist
+frontend/packages/*/build
+frontend/packages/*/.react-router
+*.db
+*.db-*
+*.log

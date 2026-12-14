@@ -1,9 +1,10 @@
 # Busuanzi — self-hosted visitor counter
 
 > A minimal, drop-in visitor counter compatible with the original
-> busuanzi.ibruce.info script. Single Rust binary, SQLite-backed,
-> optional pluggable web dashboard. Decoupled architecture: ship just
-> the backend, or pair it with the bundled React admin SPA.
+> busuanzi.ibruce.info script. Rust + Axum backend backed by
+> PostgreSQL and Valkey, with an optional pluggable web dashboard.
+> Decoupled architecture: ship just the backend, or pair it with
+> the bundled React admin SPA via Docker Compose + Caddy.
 
 Landing site: __SITE_URL__/
 Source code: https://github.com/AdingApkgg/bsz
@@ -67,11 +68,13 @@ the original busuanzi service, so existing client snippets keep working.
 
 ## Features
 
-- Zero external runtime dependencies (pure Rust binary).
-- Single binary distribution — drop the executable next to a config and
-  systemd unit, done.
-- SQLite persistence; no separate DB process to operate.
-- In-memory cache (DashMap) for hot paths, periodic flush to SQLite.
+- Fast Rust + Axum HTTP server with built-in per-IP rate limiting and
+  optional per-site Allowed-Origin checks.
+- Valkey hot path: atomic PV counters and HyperLogLog UV deduplication
+  (bounded memory per site, safe for multi-instance deployments).
+- PostgreSQL durable storage: periodic flush from Valkey, daily PV/UV
+  aggregates, and audit logs.
+- Docker Compose + Caddy deployment out of the box.
 - Drop-in compatibility with the original busuanzi `busuanziId` cookie.
 - Pluggable dashboard: ship just the backend, or pair with the bundled
   React admin SPA. The admin SPA is decoupled and deployable to any
@@ -237,8 +240,8 @@ fetch("<your-backend>/api", {
 ## Stack
 
 - Rust + Axum (HTTP server)
-- SQLite (durable storage, single file)
-- DashMap (in-process cache for hot reads)
+- Valkey (real-time PV/UV counters & HyperLogLog deduplication)
+- PostgreSQL (durable storage, daily rollups & operation logs)
 - Tokio (async runtime)
 - Optional admin SPA: React Router + Kumo UI, gated behind
   `ADMIN_TOKEN`. When the env var is unset, no admin routes mount on
@@ -260,9 +263,10 @@ fetch("<your-backend>/api", {
   enable the Artalk comments section at the bottom. The Artalk
   `pageKey` is pinned to `${location.origin}/`, so all three locale
   routes share one thread.
-- The backend ships as a single binary plus a TOML config; see
-  `backend/example/.env` and `backend/example/bsz.service` in the
-  repo for a starting point.
+- The recommended deployment uses `deploy/docker-compose.yml`
+  (PostgreSQL 19 + Valkey 9 + busuanzi backend + Caddy serving the
+  static landing and `/dash` admin SPA). Standalone binaries are also
+  published on GitHub Releases and GHCR.
 
 ---
 
