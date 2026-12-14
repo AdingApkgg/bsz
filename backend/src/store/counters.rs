@@ -27,6 +27,32 @@ fn int(v: &Value) -> AppResult<i64> {
     Ok(redis::from_redis_value::<i64>(v.clone())?)
 }
 
+/// Live writes and replay use exactly the same keys and unsigned hash encoding.
+pub(super) fn append_hit(
+    pipe: &mut redis::Pipeline,
+    ks: &super::keys::Keys,
+    site: &str,
+    page_key: &str,
+    day: &str,
+    hash: u64,
+) {
+    let visitor = hash.to_string();
+    pipe.cmd("INCR")
+        .arg(ks.site_pv(site))
+        .cmd("INCR")
+        .arg(ks.site_day_pv(site, day))
+        .cmd("PFADD")
+        .arg(ks.site_uv(site))
+        .arg(&visitor)
+        .cmd("PFADD")
+        .arg(ks.site_day_uv(site, day))
+        .arg(&visitor)
+        .cmd("INCR")
+        .arg(ks.page_pv(site, page_key))
+        .cmd("INCR")
+        .arg(ks.page_day_pv(site, page_key, day));
+}
+
 /// Count one visit (POST /api): PV for site + page, UV for site (lifetime + today).
 pub async fn record(
     st: &Store,
@@ -36,24 +62,17 @@ pub async fn record(
 ) -> Result<Counts, AppError> {
     let day = st.today();
     let ks = &st.keys;
-    let visitor = visitor_hash(identity).to_string();
     let mut con = st.valkey.clone();
-    let vals: Vec<Value> = redis::pipe()
-        .atomic()
-        .cmd("INCR")
-        .arg(ks.site_pv(site))
-        .cmd("INCR")
-        .arg(ks.site_day_pv(site, &day))
-        .cmd("PFADD")
-        .arg(ks.site_uv(site))
-        .arg(&visitor)
-        .cmd("PFADD")
-        .arg(ks.site_day_uv(site, &day))
-        .arg(&visitor)
-        .cmd("INCR")
-        .arg(ks.page_pv(site, page_key))
-        .cmd("INCR")
-        .arg(ks.page_day_pv(site, page_key, &day))
+    let mut pipe = redis::pipe();
+    append_hit(
+        pipe.atomic(),
+        ks,
+        site,
+        page_key,
+        &day,
+        visitor_hash(identity),
+    );
+    let vals: Vec<Value> = pipe
         .cmd("GET")
         .arg(ks.site_uvb(site))
         .cmd("PFCOUNT")
@@ -124,28 +143,17 @@ async fn get_pg(st: &Store, site: &str, page_key: &str) -> Result<Counts, AppErr
 
 /// Count one visit without needing the numbers back (PUT /api).
 pub async fn put(st: &Store, site: &str, page_key: &str, identity: &str) -> Result<(), AppError> {
-    let day = st.today();
-    let ks = &st.keys;
-    let visitor = visitor_hash(identity).to_string();
     let mut con = st.valkey.clone();
-    redis::pipe()
-        .atomic()
-        .cmd("INCR")
-        .arg(ks.site_pv(site))
-        .cmd("INCR")
-        .arg(ks.site_day_pv(site, &day))
-        .cmd("PFADD")
-        .arg(ks.site_uv(site))
-        .arg(&visitor)
-        .cmd("PFADD")
-        .arg(ks.site_day_uv(site, &day))
-        .arg(&visitor)
-        .cmd("INCR")
-        .arg(ks.page_pv(site, page_key))
-        .cmd("INCR")
-        .arg(ks.page_day_pv(site, page_key, &day))
-        .query_async::<()>(&mut con)
-        .await?;
+    let mut pipe = redis::pipe();
+    append_hit(
+        pipe.atomic(),
+        &st.keys,
+        site,
+        page_key,
+        &st.today(),
+        visitor_hash(identity),
+    );
+    pipe.query_async::<()>(&mut con).await?;
     st.dirty.mark_page(site, page_key);
     Ok(())
 }
@@ -358,6 +366,10 @@ pub async fn merge_site(
     let mut read = redis::pipe();
     read.cmd("GET").arg(ks.site_pv(source));
     read.cmd("GET").arg(ks.site_uvb(source));
+    read.cmd("GET").arg(ks.site_uvb(target));
+    read.cmd("PFCOUNT")
+        .arg(ks.site_uv(source))
+        .arg(ks.site_uv(target));
     for d in &days {
         read.cmd("GET").arg(ks.site_day_pv(source, d));
     }
@@ -371,8 +383,11 @@ pub async fn merge_site(
     let num = |v: &Value| -> AppResult<i64> { Ok(opt_int(v)?.unwrap_or(0)) };
 
     let source_pv = num(&vals[0])?;
-    let source_uvb = num(&vals[1])?;
-    let mut idx = 2;
+    // Overlap can make the sum of two valid offsets too negative for the union.
+    let target_uvb = num(&vals[2])?;
+    let union_count = int(&vals[3])?;
+    let uvb_delta = num(&vals[1])?.max((-union_count).saturating_sub(target_uvb));
+    let mut idx = 4;
 
     let mut pipe = redis::pipe();
     pipe.atomic();
@@ -383,8 +398,8 @@ pub async fn merge_site(
     pipe.cmd("PFMERGE")
         .arg(ks.site_uv(target))
         .arg(ks.site_uv(source));
-    if source_uvb > 0 {
-        pipe.cmd("INCRBY").arg(ks.site_uvb(target)).arg(source_uvb);
+    if uvb_delta != 0 {
+        pipe.cmd("INCRBY").arg(ks.site_uvb(target)).arg(uvb_delta);
     }
     for d in &days {
         let v = num(&vals[idx])?;
@@ -423,6 +438,17 @@ pub async fn merge_site(
     st.dirty.mark_site(target);
     for (_, target_page) in pages {
         st.dirty.mark_page(target, target_page);
+    }
+    // The pre-merge HLL may be too small for the new offset if Valkey is lost
+    // before the next day rollover. Keep the recovery snapshot in sync.
+    if target_uvb.saturating_add(uvb_delta) < 0 {
+        let dump: Vec<u8> = redis::cmd("DUMP")
+            .arg(ks.site_uv(target))
+            .query_async(&mut con)
+            .await?;
+        // The admin path calls pg::merge_site only afterwards; save_hll is UPDATE-only.
+        pg::create_site(&st.pg, target, None).await?;
+        pg::save_hll(&st.pg, target, Some(&dump)).await?;
     }
     Ok(())
 }

@@ -8,7 +8,7 @@ use busuanzi_rs::{
     cli::{self, Command},
     config::CONFIG,
     http,
-    store::{flush, Store},
+    store::{cutover, flush, Store},
 };
 
 fn main() {
@@ -40,6 +40,15 @@ fn main() {
                     std::process::exit(1);
                 }
             }
+            Command::MigrateSqliteLogs { path, dry_run } => {
+                if let Err(e) =
+                    busuanzi_rs::store::legacy_logs::import(&CONFIG.database_url, path, dry_run)
+                        .await
+                {
+                    eprintln!("log migration failed: {e}");
+                    std::process::exit(1);
+                }
+            }
             Command::MigrateSqlite {
                 path,
                 skip_visitors,
@@ -57,8 +66,12 @@ fn main() {
                     std::process::exit(1);
                 }
             }
-            Command::Serve => {
-                if let Err(e) = serve().await {
+            Command::Serve | Command::CutoverSqlite(_) => {
+                let path = match command {
+                    Command::CutoverSqlite(path) => Some(path),
+                    _ => None,
+                };
+                if let Err(e) = serve(path).await {
                     eprintln!("fatal: {e}");
                     std::process::exit(1);
                 }
@@ -67,27 +80,35 @@ fn main() {
     });
 }
 
-async fn serve() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+async fn serve(path: Option<String>) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let st = Arc::new(Store::connect().await?);
+    let listener = tokio::net::TcpListener::bind(CONFIG.bind).await?;
+    let buffering = cutover::prepare(&st, path.as_deref()).await?;
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         addr = %CONFIG.bind,
         "busuanzi-rs listening"
     );
 
-    // Make Valkey whole before serving and on every tick: Valkey must never be behind PostgreSQL.
-    if let Err(e) = flush::reconcile(&st, &[st.today()]).await {
-        tracing::error!("startup reconcile failed: {e}");
-    }
-    if let Err(e) = flush::housekeeping(&st).await {
-        tracing::error!("startup housekeeping failed: {e}");
+    if buffering {
+        let store = st.clone();
+        tokio::spawn(async move {
+            if let Err(e) = cutover::run(&store, path.expect("cutover snapshot path")).await {
+                tracing::error!("cutover failed; live traffic disabled, inspect and restart: {e}");
+                return;
+            }
+            background_tasks(store);
+        });
+    } else {
+        if let Err(e) = flush::reconcile(&st, &[st.today()]).await {
+            tracing::error!("startup reconcile failed: {e}");
+        }
+        if let Err(e) = flush::housekeeping(&st).await {
+            tracing::error!("startup housekeeping failed: {e}");
+        }
+        background_tasks(st.clone());
     }
 
-    tokio::spawn(flush_loop(st.clone()));
-    tokio::spawn(reconcile_loop(st.clone()));
-    tokio::spawn(housekeeping_loop(st.clone()));
-
-    let listener = tokio::net::TcpListener::bind(CONFIG.bind).await?;
     axum::serve(
         listener,
         http::app(st.clone()).into_make_service_with_connect_info::<SocketAddr>(),
@@ -95,6 +116,12 @@ async fn serve() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     .with_graceful_shutdown(shutdown(st.clone()))
     .await?;
     Ok(())
+}
+
+fn background_tasks(st: Arc<Store>) {
+    tokio::spawn(flush_loop(st.clone()));
+    tokio::spawn(reconcile_loop(st.clone()));
+    tokio::spawn(housekeeping_loop(st));
 }
 
 async fn flush_loop(st: Arc<Store>) {

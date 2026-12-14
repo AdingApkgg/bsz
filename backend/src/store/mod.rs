@@ -2,10 +2,12 @@
 //! aggregates, and the flush loop in `flush` copies one into the other.
 
 pub mod counters;
+pub mod cutover;
 pub mod day;
 pub mod flush;
 pub mod hash;
 pub mod keys;
+pub mod legacy_logs;
 pub mod origin;
 pub mod pg;
 pub mod snapshot;
@@ -20,6 +22,8 @@ pub struct Store {
     pub valkey: ConnectionManager,
     pub keys: keys::Keys,
     pub dirty: flush::Dirty,
+    /// Only true during a one-shot SQLite cutover. Writers wait at the final handoff.
+    pub buffering: tokio::sync::RwLock<bool>,
     /// Per-site origin restrictions, read from PostgreSQL with a short cache.
     pub origins: origin::OriginCache,
     /// Shared client for the sitemap sync (outbound requests to busuanzi.ibruce.info).
@@ -42,6 +46,7 @@ impl Store {
             valkey,
             keys: keys::Keys::new(&CONFIG.valkey_prefix),
             dirty: flush::Dirty::default(),
+            buffering: tokio::sync::RwLock::new(false),
             origins: origin::OriginCache::default(),
             http: reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(30))

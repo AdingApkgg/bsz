@@ -40,7 +40,7 @@ Caddy で直接 HTTPS を終端する場合は `.env` に `CADDY_SITE=bsz.exampl
 
 ### 旧 SQLite (`data.db`) からの移行
 
-v0.3 には移行用 CLI が組み込まれており、サイト・ページおよび過去の訪問者ハッシュ（Valkey HLL と `uv_base` に反映し、既存訪問者の重複カウントを防ぎつつ UV を連続維持）を一括インポートできます：
+以下は**オフラインでの置換**です。移行先の書き込みを停止してください。サイト・ページ・訪問者ハッシュを取り込み、符号付きの `uv_base = 旧 UV − PFCOUNT` で切り替え時の UV を維持します。以後の UV は HLL の推定値です。旧操作ログは既定では移行しません（別途取り込み可能、下記参照）。日別推移は新環境での受付時点から始まります。
 
 ```bash
 # まずドライラン（書き込みなし）
@@ -53,6 +53,45 @@ docker compose run --rm -v /path/to/data.db:/tmp/data.db:ro \
 ```
 
 管理画面の「設定 → データ管理」から JSON スナップショットまたは旧 `data.db` をアップロードすることもできます。
+
+#### 切り替え中もアクセスを受け付ける場合（オフライン移行との選択制）
+
+1. `deploy/` の設定を済ませ、**通常構成を先に起動しないでください**。新規 Compose プロジェクト、空の PostgreSQL、専用の空の Valkey プレフィックス（AOF、noeviction）、バックエンド 1 台を使います。リポジトリ外に空の非公開ディレクトリを作成し、コンテナの UID 10001 がディレクトリに入ってスナップショットを読めるようにします。
+
+```bash
+cd deploy
+export CUTOVER_DIR=/srv/bsz-cutover
+docker compose -p bsz -f docker-compose.yml -f compose.cutover.yml up -d --build
+```
+
+2. `cutover buffering` のログ、`/ping`、CORS プリフライトを確認します。公開ドメインとパスは変えず、信頼するプロキシの IP 転送と Cookie を確認し、新 Caddy に入口を切り替えます。二重書き込みは避けてください。旧リクエストの完了を待ち、旧版の最終保存と終了を確認します（SIGINT のみ対応する版では既定の SIGTERM は使わない）。自動再起動していないことを確認し、**最終保存済みの DB** を複製します。
+
+```bash
+sqlite3 -readonly /path/to/data.db ".backup '$CUTOVER_DIR/pending.db'"
+sqlite3 -readonly "$CUTOVER_DIR/pending.db" 'PRAGMA integrity_check;'
+```
+
+3. 結果が `ok` で、移行元と件数が正しく、UID 10001 で読めることを確認してから同じディレクトリでアトミックにリネームします。`final.db` への直接書き込み・差し替えは禁止です。
+
+```bash
+mv -T "$CUTOVER_DIR/pending.db" "$CUTOVER_DIR/final.db"
+docker compose -p bsz -f docker-compose.yml -f compose.cutover.yml logs -f busuanzi
+```
+
+4. `cutover live; queued visits replayed`、PG の `meta` テーブルの `sqlite_cutover` が `live`、`cutover_events` が空であることを確認し、旧 PV と増分を照合します。失敗時はボリューム・プレフィックス・タイムゾーン・スナップショットを保持し、原因を解消して同じ設定でバックエンドを再起動します。オフライン取り込み、ボリューム削除、旧 DB への即時切り戻しは避けてください。live 後の再起動では再取り込みしません。以降も `-p bsz` を指定してください。
+
+バッファ中の POST は 202（受付済み、数値なし）、PUT は 204、集計 GET と管理 API は 503 です。復旧対象はコミット済みのイベントです。未到達・レート制限・クライアントの重複送信は対象外です。[バックエンドの説明](backend/README.ja.md)も参照してください。
+
+#### 旧操作ログだけを取り込む（任意）
+
+カウンターの移行後、新版の起動と DB 更新が完了してから、信頼できる最終スナップショットで実行します。元の UTC 時刻・操作・詳細・IP を保持します。**このアーカイブは `LOG_RETENTION_DAYS` の削除対象外**です。IP の長期保存が許可されていることを確認してください。移行元は 1 つのみで、同一データの再実行は重複せず、内容が異なる場合は拒否されます。
+
+```bash
+docker compose -p bsz run --rm --no-deps -v /path/to/data.db:/tmp/data.db:ro \
+  busuanzi migrate-sqlite-logs /tmp/data.db --dry-run
+docker compose -p bsz run --rm --no-deps -v /path/to/data.db:/tmp/data.db:ro \
+  busuanzi migrate-sqlite-logs /tmp/data.db
+```
 
 ## ローカル開発
 

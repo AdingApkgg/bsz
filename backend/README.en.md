@@ -44,7 +44,7 @@ On startup, SQL migrations in `migrations/` run automatically and today's Valkey
 | `STATS_TZ` | Day boundary fixed timezone offset (e.g. `+08:00` / `Z`) | `+08:00` |
 | `RATE_LIMIT` | Public `/api` requests per IP per 10s (`0` disables) | `120` |
 | `MAX_BODY_SIZE` | Upload size limit (e.g. `100MB`) | `100MB` |
-| `LOG_RETENTION_DAYS` | Audit log retention days (`0` keeps forever) | `90` |
+| `LOG_RETENTION_DAYS` | Native audit log retention days (`0` keeps forever) | `90` |
 
 See [`example/env.example`](example/env.example) for a template.
 
@@ -137,6 +137,25 @@ busuanzi-rs migrate-sqlite /path/to/data.db
 busuanzi-rs migrate-sqlite /path/to/data.db --skip-visitors
 ```
 
+These are offline replacements. Stop target writes first. With visitor hashes, `uv_base = legacy UV − PFCOUNT` may be negative to preserve the displayed UV at migration. Subsequent UV is an HLL estimate. These commands do not import audit logs.
+
+### Archive legacy audit logs separately (optional)
+
+Run only against a trusted final snapshot after counter migration and the upgraded backend’s first startup. Preserves UTC timestamps, actions, details and IP addresses. **The archive is exempt from `LOG_RETENTION_DAYS`**; confirm long-term IP retention is permitted. One source only: repeating the same archive adds nothing and a different archive is rejected.
+
+```bash
+busuanzi-rs migrate-sqlite-logs /path/to/data.db --dry-run
+busuanzi-rs migrate-sqlite-logs /path/to/data.db
+```
+
+### Accept visits during cutover
+
+Run `busuanzi-rs cutover-sqlite /cutover/final.db` **instead of** offline import. Use one instance, fresh PostgreSQL and an exclusive empty Valkey prefix (AOF, noeviction and `WAITAOF` support). The file must be absent at first boot. See the [migration steps](../README.en.md) and [Compose override](../deploy/compose.cutover.yml).
+
+- **Buffering**: `/ping` indicates reachability only. Valid writes are acknowledged after PostgreSQL commits: POST returns 202 with `{"success":false,"buffered":true,"message":"count queued"}`, PUT returns 204. Do not resend queued requests. Count GET and enabled admin routes return 503. The queue stores only a sequence number, statistics day, site and page keys and visitor hash, never headers.
+- **Replay**: after the legacy final save, atomically place the read-only snapshot. Writes queue during import and wait briefly during the final drain. Visits replay in sequence using the original day. After checking daily PV and waiting for AOF sync, a single PG transaction clears the queue and marks the service `live`.
+- **Interruption**: if the `sqlite_cutover` key in `meta` still reads `buffering`, preserve the snapshot, databases, prefix and `STATS_TZ`. Fix the fault and restart with the same command to rebuild from the snapshot and entire queue. Once `live`, restarts skip import. Never retry with the offline importer.
+
 ## Deployment
 
 Prefer the Docker Compose + Caddy stack in [`../deploy`](../deploy). For bare-metal setups:
@@ -150,7 +169,7 @@ Prefer the Docker Compose + Caddy stack in [`../deploy`](../deploy). For bare-me
 # Unit tests (no external services required)
 cargo test --lib
 
-# Full suite (unit + PostgreSQL/Valkey integration tests; truncates the test DB)
+# Full suite (requires Valkey AOF; truncates the test DB)
 TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/bsz_test \
 TEST_VALKEY_URL=valkey://127.0.0.1:6379 \
   cargo test --locked

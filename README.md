@@ -40,7 +40,7 @@ docker compose up -d --build   # 默认监听 127.0.0.1:8873（供 Cloudflare Tu
 
 ### 从旧版 SQLite (`data.db`) 迁移
 
-v0.3 内置迁移命令，导入站点、页面及历史访客哈希（写入 Valkey HLL 并计算 `uv_base`，保证老访客不重复计入、总 UV 连续不断崖）：
+以下为**离线替换**，导入时必须停止目标端写入。迁移站点、页面和历史访客哈希，用有符号的 `uv_base = 旧 UV − PFCOUNT` 保留切换时的总 UV，后续 UV 仍是 HLL 估算。默认不导入旧操作日志；如需单独归档，见下方说明，日趋势从新系统接收访问开始。
 
 ```bash
 # 先试跑（不写入）
@@ -53,6 +53,45 @@ docker compose run --rm -v /path/to/data.db:/tmp/data.db:ro \
 ```
 
 也可以在管理后台的「设置 → 数据管理」直接上传 JSON 快照或旧版 `data.db`。
+
+#### 切换期间继续接收计数（可选，替代离线导入）
+
+1. 先配好 `deploy/` 下的部署参数，**不要先按上面的方式启动**。使用全新 Compose 项目、空 PostgreSQL、独占的空 Valkey 前缀（AOF、noeviction）和单个后端。创建仓库外的私有目录，容器 UID 10001 须可进入并读取快照，首次启动时目录必须为空。
+
+```bash
+cd deploy
+export CUTOVER_DIR=/srv/bsz-cutover
+docker compose -p bsz -f docker-compose.yml -f compose.cutover.yml up -d --build
+```
+
+2. 确认日志出现 `cutover buffering`、`/ping` 正常、跨域预检通过。保持域名和路径不变，核对可信代理转发的客户端 IP 与 Cookie，再把入口一次性指向新 Caddy，禁止双写。排空旧请求，确认旧进程按该版本要求保存并退出（仅捕获 SIGINT 的版本不要用默认 SIGTERM），确认没有自动重启。**只从最后一次成功落盘的库**生成快照：
+
+```bash
+sqlite3 -readonly /path/to/data.db ".backup '$CUTOVER_DIR/pending.db'"
+sqlite3 -readonly "$CUTOVER_DIR/pending.db" 'PRAGMA integrity_check;'
+```
+
+3. 仅在检查返回 `ok`、核对来源与数量且确认 UID 10001 能读取文件后，才在同一目录原子改名。不要直接向 `final.db` 写入或替换它。
+
+```bash
+mv -T "$CUTOVER_DIR/pending.db" "$CUTOVER_DIR/final.db"
+docker compose -p bsz -f docker-compose.yml -f compose.cutover.yml logs -f busuanzi
+```
+
+4. 确认日志 `cutover live; queued visits replayed`、PG 的 `meta` 表中 `sqlite_cutover` 值为 `live`、`cutover_events` 为空，并核对旧值与新增 PV。失败时保留原卷、前缀、时区和快照，排障后用同一配置重启后端。不要重跑离线导入、清卷或直接切回旧库。进入 live 后重启不会重复导入；后续常规部署保持项目名 `-p bsz`。
+
+缓冲期间 POST 返回 202（已入队，暂不展示数字），PUT 返回 204；GET 计数和管理接口暂时返回 503。只保证已提交的队列事件可恢复，未送达、限流、客户端重复提交不在此范围内。详见[后端说明](backend/README.md)。
+
+#### 单独迁入旧操作日志（可选）
+
+计数迁移完成、新版后端已启动并完成数据库升级后，仅从可信的最终快照执行。命令保留原 UTC 时间、操作、详情和 IP。**这批归档不参与 `LOG_RETENTION_DAYS` 清理**，请先确认允许长期保留 IP。只导入一个来源；重复执行同一份快照不会新增记录，内容不同则拒绝。
+
+```bash
+docker compose -p bsz run --rm --no-deps -v /path/to/data.db:/tmp/data.db:ro \
+  busuanzi migrate-sqlite-logs /tmp/data.db --dry-run
+docker compose -p bsz run --rm --no-deps -v /path/to/data.db:/tmp/data.db:ro \
+  busuanzi migrate-sqlite-logs /tmp/data.db
+```
 
 ## 本地开发
 

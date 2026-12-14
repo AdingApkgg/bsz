@@ -79,6 +79,7 @@ services:
     environment:
       CADDY_SITE: ${CADDY_SITE:-:8080}
       BACKEND_UPSTREAM: busuanzi:12700
+      MAX_BODY_SIZE: ${MAX_BODY_SIZE:-100MB}
     ports:
       - "${WEB_LISTEN:-127.0.0.1:8873}:8080"
     volumes:

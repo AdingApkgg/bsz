@@ -9,6 +9,11 @@ use crate::store::{snapshot, Store};
 #[derive(Debug)]
 pub enum Command {
     Serve,
+    CutoverSqlite(String),
+    MigrateSqliteLogs {
+        path: String,
+        dry_run: bool,
+    },
     Version,
     Healthcheck,
     MigrateSqlite {
@@ -23,6 +28,25 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         None => Ok(Command::Serve),
         Some("--version" | "-V" | "version") => Ok(Command::Version),
         Some("healthcheck") => Ok(Command::Healthcheck),
+        Some("cutover-sqlite") => match &args[1..] {
+            [path] if !path.is_empty() && !path.starts_with('-') => {
+                Ok(Command::CutoverSqlite(path.clone()))
+            }
+            _ => Err("usage: busuanzi-rs cutover-sqlite <final.db>".into()),
+        },
+        Some("migrate-sqlite-logs") => match &args[1..] {
+            [path] | [path, _]
+                if !path.is_empty()
+                    && !path.starts_with('-')
+                    && args.get(2).is_none_or(|s| s == "--dry-run") =>
+            {
+                Ok(Command::MigrateSqliteLogs {
+                    path: path.clone(),
+                    dry_run: args.len() == 3,
+                })
+            }
+            _ => Err("usage: busuanzi-rs migrate-sqlite-logs <data.db> [--dry-run]".into()),
+        },
         Some("migrate-sqlite") => {
             let mut path = None;
             let mut skip_visitors = false;
@@ -114,6 +138,7 @@ pub async fn migrate_sqlite(
         println!("dry run: nothing was written");
         return Ok(());
     }
+    crate::store::cutover::prepare(&st, None).await?;
     let (snap, visitors) = snapshot::from_sqlite(data);
     let counts = snapshot::apply(
         &st,
@@ -122,7 +147,7 @@ pub async fn migrate_sqlite(
     )
     .await?;
     println!(
-        "migrated: {} sites, {} pages, {} visitors",
+        "migrated: {} sites, {} pages, estimated HLL cardinality {}",
         counts.sites, counts.pages, counts.visitors
     );
     Ok(())

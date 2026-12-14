@@ -40,7 +40,7 @@ To let Caddy terminate HTTPS directly, set `CADDY_SITE=bsz.example.com` in `.env
 
 ### Migrating from legacy SQLite (`data.db`)
 
-v0.3 ships a built-in migration CLI that imports sites, pages, and historical visitor hashes (seeding Valkey HLL + `uv_base` so returning visitors stay deduplicated and UV totals remain continuous):
+This is an **offline replacement**: stop target writes first. Sites, pages and visitor hashes are imported. A signed `uv_base = legacy UV − PFCOUNT` preserves the initial UV total; subsequent UV is an HLL estimate. Legacy audit logs are a separate opt-in import (see below). Daily series begin with visits received by the new service.
 
 ```bash
 # Dry run first (writes nothing)
@@ -53,6 +53,45 @@ docker compose run --rm -v /path/to/data.db:/tmp/data.db:ro \
 ```
 
 You can also upload a JSON snapshot or legacy `data.db` from the admin console under Settings → Data tools.
+
+#### Keep accepting visits during handoff (optional alternative to offline import)
+
+1. Configure `deploy/` but **do not start the normal stack first**. Use a new Compose project, fresh PostgreSQL, an exclusive empty Valkey prefix (AOF, noeviction) and one backend. Create a private empty directory outside the repo. Container UID 10001 needs directory access and read access to the snapshot.
+
+```bash
+cd deploy
+export CUTOVER_DIR=/srv/bsz-cutover
+docker compose -p bsz -f docker-compose.yml -f compose.cutover.yml up -d --build
+```
+
+2. Check for `cutover buffering`, a healthy `/ping` and a successful CORS preflight. Keep the public host and path, verify trusted client IP forwarding and cookies, then route ingress to the new Caddy without dual writes. Drain old requests, verify a successful final save and exit (use SIGINT, not default SIGTERM, on SIGINT-only versions), and ensure the old process stays down. Back up **only the final saved database**:
+
+```bash
+sqlite3 -readonly /path/to/data.db ".backup '$CUTOVER_DIR/pending.db'"
+sqlite3 -readonly "$CUTOVER_DIR/pending.db" 'PRAGMA integrity_check;'
+```
+
+3. Require `ok`, verify the source and counts, and confirm UID 10001 can read the file. Rename atomically in the same directory. Never write directly to or replace `final.db`.
+
+```bash
+mv -T "$CUTOVER_DIR/pending.db" "$CUTOVER_DIR/final.db"
+docker compose -p bsz -f docker-compose.yml -f compose.cutover.yml logs -f busuanzi
+```
+
+4. Verify `cutover live; queued visits replayed`, the `sqlite_cutover` key in PG table `meta` is `live`, `cutover_events` is empty, and PV agrees with the old totals plus new visits. On failure preserve the volumes, prefix, time zone and snapshot; fix the cause and restart the backend with the same settings. Do not run the offline importer, clear volumes or switch straight back to SQLite. Live restarts skip import; keep `-p bsz` for future deployments.
+
+While buffering, POST returns 202 (queued, no counts yet), PUT 204, count GET and admin routes 503. Recovery covers committed queue entries, not undelivered requests, rate limiting or duplicate submissions. See the [backend notes](backend/README.en.md).
+
+#### Archive legacy audit logs separately (optional)
+
+Run only against a trusted final snapshot after counter migration and the upgraded backend’s first startup. Preserves UTC timestamps, actions, details and IP addresses. **The archive is exempt from `LOG_RETENTION_DAYS`**; confirm long-term IP retention is permitted. One source only: repeating the same archive adds nothing and a different archive is rejected.
+
+```bash
+docker compose -p bsz run --rm --no-deps -v /path/to/data.db:/tmp/data.db:ro \
+  busuanzi migrate-sqlite-logs /tmp/data.db --dry-run
+docker compose -p bsz run --rm --no-deps -v /path/to/data.db:/tmp/data.db:ro \
+  busuanzi migrate-sqlite-logs /tmp/data.db
+```
 
 ## Local development
 

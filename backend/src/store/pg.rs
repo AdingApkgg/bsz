@@ -402,7 +402,7 @@ pub async fn logs_filtered(
                 OR strpos(lower(detail), lower($2)) > 0
                 OR strpos(lower(ip), lower($2)) > 0
                 OR strpos(lower(action), lower($2)) > 0)
-         ORDER BY id DESC LIMIT $3 OFFSET $4",
+         ORDER BY ts DESC, id DESC LIMIT $3 OFFSET $4",
     )
     .bind(action)
     .bind(search)
@@ -464,7 +464,7 @@ pub async fn insert_log(
 
 pub async fn prune_logs(pool: &PgPool, days: i64) -> Result<u64, sqlx::Error> {
     let cutoff = Utc::now() - chrono::Duration::days(days);
-    let done = sqlx::query("DELETE FROM operation_logs WHERE ts < $1")
+    let done = sqlx::query("DELETE FROM operation_logs WHERE legacy_id IS NULL AND ts < $1")
         .bind(cutoff)
         .execute(pool)
         .await?;

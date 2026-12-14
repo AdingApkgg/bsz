@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 
 use crate::config::CONFIG;
 use crate::error::AppError;
-use crate::store::{counters, keys, origin, Store};
+use crate::store::{counters, cutover, keys, origin, Store};
 
 use super::{
     identity::{self, Visitor},
@@ -68,7 +68,12 @@ fn parse_referer(headers: &HeaderMap) -> Result<(String, String), &'static str> 
     Ok((host.to_string(), url.path().to_string()))
 }
 
-async fn visit(st: &Store, headers: &HeaderMap, visitor: Visitor) -> Result<Response, AppError> {
+async fn visit(
+    st: &Store,
+    headers: &HeaderMap,
+    visitor: Visitor,
+    silent: bool,
+) -> Result<Response, AppError> {
     let (site, path) = match parse_referer(headers) {
         Ok(v) => v,
         Err(msg) => return Ok(error(StatusCode::BAD_REQUEST, msg)),
@@ -78,13 +83,28 @@ async fn visit(st: &Store, headers: &HeaderMap, visitor: Visitor) -> Result<Resp
         return Ok(error(StatusCode::FORBIDDEN, "origin not allowed"));
     }
     let page_key = format!("{site}:{path}");
+    if cutover::enqueue(st, &site, &page_key, &visitor.id).await? {
+        return Ok(if silent {
+            StatusCode::NO_CONTENT.into_response()
+        } else {
+            (
+                StatusCode::ACCEPTED,
+                Json(json!({"success":false, "buffered":true, "message":"count queued"})),
+            )
+                .into_response()
+        });
+    }
+    if silent {
+        counters::put(st, &site, &page_key, &visitor.id).await?;
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    }
     counters::record(st, &site, &page_key, &visitor.id)
         .await
         .map(|c| ok(&c))
 }
 
 pub async fn count(State(st): State<Arc<Store>>, headers: HeaderMap, visitor: Visitor) -> Response {
-    match visit(&st, &headers, visitor).await {
+    match visit(&st, &headers, visitor, false).await {
         Ok(res) => res,
         Err(e) => e.into_response(),
     }
@@ -96,6 +116,9 @@ pub async fn read(State(st): State<Arc<Store>>, headers: HeaderMap) -> Response 
         Err(msg) => return error(StatusCode::BAD_REQUEST, msg),
     };
     let page_key = format!("{site}:{path}");
+    if *st.buffering.read().await {
+        return error(StatusCode::SERVICE_UNAVAILABLE, "cutover in progress");
+    }
     match counters::get(&st, &site, &page_key).await {
         Ok(c) => ok(&c),
         Err(e) => e.into_response(),
@@ -107,17 +130,8 @@ pub async fn silent(
     headers: HeaderMap,
     visitor: Visitor,
 ) -> Response {
-    let (site, path) = match parse_referer(&headers) {
-        Ok(v) => v,
-        Err(msg) => return error(StatusCode::BAD_REQUEST, msg),
-    };
-    let allowed = st.origins.get(&st, &site).await;
-    if !origin::origin_allowed(allowed.as_deref(), &headers) {
-        return error(StatusCode::FORBIDDEN, "origin not allowed");
-    }
-    let page_key = format!("{site}:{path}");
-    match counters::put(&st, &site, &page_key, &visitor.id).await {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+    match visit(&st, &headers, visitor, true).await {
+        Ok(res) => res,
         Err(e) => e.into_response(),
     }
 }

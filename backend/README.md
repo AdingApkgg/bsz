@@ -44,7 +44,7 @@ ADMIN_TOKEN=$(openssl rand -hex 16) \
 | `STATS_TZ` | 按日统计分界时区（固定偏移，如 `+08:00` / `Z`） | `+08:00` |
 | `RATE_LIMIT` | 公开 `/api` 单 IP 每 10 秒最大请求数（`0` 关闭） | `120` |
 | `MAX_BODY_SIZE` | 导入 / 上传体积上限（如 `100MB`） | `100MB` |
-| `LOG_RETENTION_DAYS` | 操作日志保留天数（跨日清理，`0` 不清理） | `90` |
+| `LOG_RETENTION_DAYS` | 新版操作日志保留天数（跨日清理，`0` 不清理） | `90` |
 
 配置样例见 [`example/env.example`](example/env.example)。
 
@@ -137,6 +137,25 @@ busuanzi-rs migrate-sqlite /path/to/data.db
 busuanzi-rs migrate-sqlite /path/to/data.db --skip-visitors
 ```
 
+以上是离线替换命令，导入前停止目标端写入。保留访客哈希时，`uv_base = 旧 UV − PFCOUNT` 可以为负，保证迁移时显示的 UV 不跳变。后续 UV 仍为 HLL 估算。计数导入不包含旧操作日志。
+
+### 单独迁入旧操作日志（可选）
+
+计数迁移完成、新版后端已启动并完成数据库升级后，仅从可信的最终快照执行。命令保留原 UTC 时间、操作、详情和 IP。**这批归档不参与 `LOG_RETENTION_DAYS` 清理**，请先确认允许长期保留 IP。只导入一个来源；重复执行同一份快照不会新增记录，内容不同则拒绝。
+
+```bash
+busuanzi-rs migrate-sqlite-logs /path/to/data.db --dry-run
+busuanzi-rs migrate-sqlite-logs /path/to/data.db
+```
+
+### 切换期间接收访问
+
+用 `busuanzi-rs cutover-sqlite /cutover/final.db` **代替**离线导入。仅支持单实例、全新 PostgreSQL 和独占的空 Valkey 前缀（启用 AOF、noeviction，支持 `WAITAOF`）。首次启动时文件必须不存在。完整步骤见[根目录迁移说明](../README.md)和 [Compose 覆盖配置](../deploy/compose.cutover.yml)。
+
+- **缓冲**：`/ping` 仅表示进程可达。通过校验的写请求在 PostgreSQL 提交后才应答，POST 返回 202 和 `{"success":false,"buffered":true,"message":"count queued"}`，PUT 返回 204。不要重发已入队的请求。计数 GET 和已启用的管理接口暂时返回 503。队列只保存序号、统计日、站点键、页面键和访客哈希，不保存请求头。
+- **回放**：旧版完成最后一次保存后，原子放入只读快照。导入期间继续入队；最终回放时新写入短暂等待。按序号和原统计日回放，核对日 PV 并等待 AOF 落盘后，在同一 PG 事务中清空队列并标记 `live`。
+- **中断**：若 `meta` 中的 `sqlite_cutover` 仍为 `buffering`，保留原快照、数据库、前缀和 `STATS_TZ`，修复故障后用原命令重启，重新从快照和完整队列构建。若为 `live`，重启不再导入。不要将普通导入命令用作重试。
+
 ## 部署
 
 推荐使用根目录的 [`deploy/`](../deploy) Docker Compose + Caddy 一体化编排。如需裸机运行：
@@ -150,7 +169,7 @@ busuanzi-rs migrate-sqlite /path/to/data.db --skip-visitors
 # 单测（不依赖外部服务）
 cargo test --lib
 
-# 全量测试（单测 + PostgreSQL/Valkey 集成测试；会 TRUNCATE 测试库）
+# 全量测试（Valkey 需启用 AOF；会 TRUNCATE 测试库）
 TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/bsz_test \
 TEST_VALKEY_URL=valkey://127.0.0.1:6379 \
   cargo test --locked

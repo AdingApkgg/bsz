@@ -21,7 +21,9 @@ function prerenderWarmup(): Plugin {
       serverEntry = outDir ? path.resolve(config.root, outDir, "index.js") : undefined;
     },
     buildApp: {
-      order: "pre",
+      // After Vite writes this build, before React Router's enforce: "post" prerender.
+      // A pre hook would cache the previous build's basename and assets.
+      order: "post",
       async handler() {
         if (serverEntry && existsSync(serverEntry)) await import(pathToFileURL(serverEntry).href);
       },

@@ -39,7 +39,18 @@ pub fn client_ip(headers: &HeaderMap, peer: Option<SocketAddr>) -> String {
 pub fn app(st: Arc<Store>) -> Router {
     let mut app = Router::new().merge(public::router(st.clone()));
     if !CONFIG.admin_token.is_empty() {
-        app = app.nest("/api/admin", admin::router(st.clone()));
+        let routes = admin::router(st.clone()).layer(axum::middleware::from_fn(
+            move |req: axum::extract::Request, next: axum::middleware::Next| {
+                let st = st.clone();
+                async move {
+                    if *st.buffering.read().await {
+                        return Err(axum::http::StatusCode::SERVICE_UNAVAILABLE);
+                    }
+                    Ok(next.run(req).await)
+                }
+            },
+        ));
+        app = app.nest("/api/admin", routes);
     }
     app.layer(cors())
 }

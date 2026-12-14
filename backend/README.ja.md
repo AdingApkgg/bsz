@@ -44,7 +44,7 @@ ADMIN_TOKEN=$(openssl rand -hex 16) \
 | `STATS_TZ` | 日別集計の区切りタイムゾーン（例：`+08:00` / `Z`） | `+08:00` |
 | `RATE_LIMIT` | 公開 `/api` の IP あたり 10 秒間の最大リクエスト数（`0` で無効） | `120` |
 | `MAX_BODY_SIZE` | アップロードサイズ上限（例：`100MB`） | `100MB` |
-| `LOG_RETENTION_DAYS` | 操作ログ保持日数（`0` で無期限） | `90` |
+| `LOG_RETENTION_DAYS` | 新版の操作ログ保持日数（`0` で無期限） | `90` |
 
 設定例は [`example/env.example`](example/env.example) を参照してください。
 
@@ -137,6 +137,25 @@ busuanzi-rs migrate-sqlite /path/to/data.db
 busuanzi-rs migrate-sqlite /path/to/data.db --skip-visitors
 ```
 
+上記はオフラインでの置換です。移行先への書き込みを停止してください。訪問者ハッシュを取り込む場合は、移行時の表示 UV を維持するため、`uv_base = 旧 UV − PFCOUNT` が負になることがあります。以後の UV は HLL の推定値です。カウンターの移行には旧操作ログを含みません。
+
+### 旧操作ログだけを取り込む（任意）
+
+カウンターの移行後、新版の起動と DB 更新が完了してから、信頼できる最終スナップショットで実行します。元の UTC 時刻・操作・詳細・IP を保持します。**このアーカイブは `LOG_RETENTION_DAYS` の削除対象外**です。IP の長期保存が許可されていることを確認してください。移行元は 1 つのみで、同一データの再実行は重複せず、内容が異なる場合は拒否されます。
+
+```bash
+busuanzi-rs migrate-sqlite-logs /path/to/data.db --dry-run
+busuanzi-rs migrate-sqlite-logs /path/to/data.db
+```
+
+### 切り替え中のアクセス受付
+
+オフライン取り込みの**代わりに** `busuanzi-rs cutover-sqlite /cutover/final.db` を起動します。単一インスタンス、新規 PostgreSQL、専用の空の Valkey プレフィックス（AOF、noeviction、`WAITAOF` 対応）が必要です。初回起動時にファイルが存在してはなりません。[移行手順](../README.ja.md)と [Compose の追加設定](../deploy/compose.cutover.yml)を参照してください。
+
+- **バッファ中**：`/ping` は疎通のみを示します。検証済みの書き込みは PostgreSQL のコミット後に応答します。POST は 202 と `{"success":false,"buffered":true,"message":"count queued"}`、PUT は 204 です。受付済みのリクエストは再送しないでください。集計 GET と有効な管理 API は 503 です。キューには連番、集計日、サイト・ページのキー、訪問者ハッシュのみ保存し、ヘッダーは保存しません。
+- **再生**：旧版の最終保存後に読み取り専用スナップショットをアトミックに配置します。取り込み中は受付を続け、最終再生中は新規書き込みが一時的に待機します。元の集計日で連番順に反映し、日別 PV の照合と AOF 同期後に同じ PG トランザクションでキューを空にし、`live` に切り替えます。
+- **中断時**：`meta` の `sqlite_cutover` が `buffering` の場合は、スナップショット、DB、プレフィックス、`STATS_TZ` を維持します。原因を解消し同じコマンドで再起動すると、スナップショットと全キューから再構築します。`live` 後は再取り込みしません。オフライン取り込みでの再試行は禁止です。
+
 ## デプロイ
 
 ルート直下の [`../deploy`](../deploy) にある Docker Compose + Caddy 構成を推奨します。ベアメタル構成の場合：
@@ -150,7 +169,7 @@ busuanzi-rs migrate-sqlite /path/to/data.db --skip-visitors
 # ユニットテスト（外部サービス不要）
 cargo test --lib
 
-# 全テスト（ユニット + PostgreSQL/Valkey 結合テスト。テスト DB を TRUNCATE します）
+# 全テスト（Valkey の AOF が必要。テスト DB を TRUNCATE します）
 TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/bsz_test \
 TEST_VALKEY_URL=valkey://127.0.0.1:6379 \
   cargo test --locked

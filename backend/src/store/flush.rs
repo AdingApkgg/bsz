@@ -188,7 +188,7 @@ pub async fn reconcile(st: &Store, days: &[String]) -> AppResult<usize> {
     Ok(n)
 }
 
-async fn sync_sites(st: &Store, sites: &[String], days: &[String]) -> AppResult<usize> {
+pub(super) async fn sync_sites(st: &Store, sites: &[String], days: &[String]) -> AppResult<usize> {
     if sites.is_empty() {
         return Ok(0);
     }
@@ -324,7 +324,11 @@ async fn sync_sites(st: &Store, sites: &[String], days: &[String]) -> AppResult<
     Ok(plans.len())
 }
 
-async fn sync_pages(st: &Store, pages: &[(String, String)], days: &[String]) -> AppResult<usize> {
+pub(super) async fn sync_pages(
+    st: &Store,
+    pages: &[(String, String)],
+    days: &[String],
+) -> AppResult<usize> {
     if pages.is_empty() {
         return Ok(0);
     }

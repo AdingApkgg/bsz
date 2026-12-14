@@ -180,7 +180,7 @@ jobs:
       - name: Upload digest
         uses: actions/upload-artifact@v4
         with:
-          name: digests-${{ matrix.image }}-${{ matrix.os }}
+          name: digests-${{ matrix.image }}_${{ matrix.os }}
           path: /tmp/digests/*
           if-no-files-found: error
           retention-days: 1
@@ -200,7 +200,8 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: /tmp/digests
-          pattern: digests-${{ matrix.image }}-*
+          # The separator must not match the "-web" suffix of the other image.
+          pattern: digests-${{ matrix.image }}_*
           merge-multiple: true
 
       - name: Set up Docker Buildx
@@ -228,6 +229,10 @@ jobs:
           for f in *; do
             refs+=("${IMAGE}@sha256:${f}")
           done
+          if [[ ${#refs[@]} != 2 ]]; then
+            echo "Expected two platform digests for ${IMAGE}" >&2
+            exit 1
+          fi
           docker buildx imagetools create \
             -t "${IMAGE}:${TAG}" \
             -t "${IMAGE}:${VER}" \

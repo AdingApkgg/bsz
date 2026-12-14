@@ -50,6 +50,10 @@ impl Keys {
         self.page(site, page_key, &format!("d:{day}:pv"))
     }
 
+    pub(super) fn cutover_sync(&self) -> String {
+        format!("{}:cutover-sync", self.prefix)
+    }
+
     pub fn ticket(&self, id: &str) -> String {
         format!("{}:tkt:{}", self.prefix, id)
     }

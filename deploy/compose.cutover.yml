@@ -1,0 +1,11 @@
+# Opt in only on a fresh target. Mount a directory so atomic renames are visible.
+services:
+  busuanzi:
+    command: ["cutover-sqlite", "/cutover/final.db"]
+    volumes:
+      - type: bind
+        source: ${CUTOVER_DIR:?set CUTOVER_DIR to a private, existing directory}
+        target: /cutover
+        read_only: true
+        bind:
+          create_host_path: false

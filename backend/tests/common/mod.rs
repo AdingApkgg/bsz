@@ -51,7 +51,7 @@ pub async fn store() -> Arc<Store> {
 pub async fn reset(st: &Store) {
     for sql in [
         "TRUNCATE page_daily, site_daily, pages, sites",
-        "TRUNCATE operation_logs, meta",
+        "TRUNCATE operation_logs, meta, cutover_events",
     ] {
         sqlx::query(sql).execute(&st.pg).await.expect("truncate");
     }

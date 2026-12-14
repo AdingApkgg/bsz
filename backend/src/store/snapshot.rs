@@ -31,12 +31,22 @@ pub struct Snapshot {
 pub struct SiteOut {
     pub site_key: String,
     pub pv: i64,
+    /// Signed calibration: lifetime UV = uv_base + PFCOUNT(uv_hll).
     pub uv_base: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed_origin: Option<String>,
     /// `DUMP` of the lifetime HyperLogLog as seen at the last day rollover.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uv_hll: Option<String>,
+}
+
+impl SiteOut {
+    fn uv_with_hll(&self, count: i64) -> AppResult<i64> {
+        self.uv_base
+            .checked_add(count)
+            .filter(|uv| *uv >= 0)
+            .ok_or_else(|| AppError::BadRequest(format!("invalid UV for {}", self.site_key)))
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -86,7 +96,11 @@ pub async fn apply(
     }
     let mut site_set: HashSet<&str> = HashSet::with_capacity(snap.sites.len());
     for s in &snap.sites {
-        if !keys::valid_site_key(&s.site_key) || s.pv < 0 || s.uv_base < 0 {
+        let legacy = visitors.is_some_and(|v| v.contains_key(&s.site_key));
+        if !keys::valid_site_key(&s.site_key)
+            || s.pv < 0
+            || (s.uv_base < 0 && (legacy || s.uv_hll.is_none()))
+        {
             return Err(AppError::BadRequest(format!(
                 "invalid site in snapshot: {}",
                 s.site_key
@@ -99,8 +113,12 @@ pub async fn apply(
             )));
         }
         if let Some(h) = &s.uv_hll {
-            B64.decode(h)
+            let dump = B64
+                .decode(h)
                 .map_err(|_| AppError::BadRequest(format!("invalid uv_hll for {}", s.site_key)))?;
+            if s.uv_base < 0 {
+                validate_signed_hll(st, s, &dump).await?;
+            }
         }
     }
     for p in &snap.pages {
@@ -130,17 +148,14 @@ pub async fn apply(
     for site in &snap.sites {
         let hll_count = hll_counts.get(&site.site_key).copied().unwrap_or(0);
         let (base, uv) = match visitors {
-            // Keep the old total: whatever the hashes do not cover becomes the base.
-            Some(v) if v.contains_key(&site.site_key) => {
-                let base = (site.uv_base - hll_count).max(0);
-                (base, base + hll_count)
-            }
-            _ => (site.uv_base, site.uv_base + hll_count),
+            // SQLite supplies the old total, not an offset. HLL can overestimate it.
+            Some(v) if v.contains_key(&site.site_key) => (site.uv_base - hll_count, site.uv_base),
+            _ => (site.uv_base, site.uv_with_hll(hll_count)?),
         };
-        if base != site.uv_base {
+        if base < 0 || base != site.uv_base {
             counters::set_site_uv_base(st, &site.site_key, base).await?;
         }
-        // Unique visitors known after the import (exact for hashes, HLL estimate otherwise).
+        // Sum of HLL estimates, not the number of input visitor rows.
         counts.visitors += hll_count as usize;
         rows.push((site.site_key.clone(), site.pv, uv, base));
     }
@@ -150,6 +165,43 @@ pub async fn apply(
     }
     st.origins.clear();
     Ok(counts)
+}
+
+/// A negative offset requires a working HLL. Check it before replacing either store.
+/// EXEC also runs DEL when RESTORE or PFCOUNT fails.
+async fn validate_signed_hll(st: &Store, site: &SiteOut, dump: &[u8]) -> AppResult<()> {
+    let key = format!(
+        "{}:check:{:032x}",
+        st.keys.site_uv(&site.site_key),
+        rand::random::<u128>()
+    );
+    let mut con = st.valkey.clone();
+    let (_, count, _): ((), i64, ()) = redis::pipe()
+        .atomic()
+        .cmd("RESTORE")
+        .arg(&key)
+        .arg(0)
+        .arg(dump)
+        .cmd("PFCOUNT")
+        .arg(&key)
+        .cmd("DEL")
+        .arg(&key)
+        .query_async(&mut con)
+        .await
+        .map_err(|e| {
+            if e.clone()
+                .into_server_errors()
+                .iter()
+                .flat_map(|errors| errors.iter())
+                .any(|(_, err)| matches!(err.code(), "ERR" | "WRONGTYPE" | "INVALIDOBJ"))
+            {
+                AppError::BadRequest(format!("invalid uv_hll for {}", site.site_key))
+            } else {
+                AppError::Valkey(e)
+            }
+        })?;
+    site.uv_with_hll(count)?;
+    Ok(())
 }
 
 async fn replace_pg(st: &Store, snap: &Snapshot) -> AppResult<()> {
@@ -178,7 +230,7 @@ async fn replace_pg(st: &Store, snap: &Snapshot) -> AppResult<()> {
             .collect();
         sqlx::query(
             "INSERT INTO sites (site_key, pv, uv, uv_base, allowed_origin, uv_hll)
-             SELECT site_key, pv, uv_base, uv_base, allowed_origin, uv_hll
+             SELECT site_key, pv, GREATEST(uv_base, 0), uv_base, allowed_origin, uv_hll
              FROM UNNEST($1::text[], $2::bigint[], $3::bigint[], $4::text[], $5::bytea[])
              AS t(site_key, pv, uv_base, allowed_origin, uv_hll)",
         )
@@ -266,9 +318,12 @@ async fn seed_valkey(
         let mut pipe = redis::pipe();
         for site in chunk {
             pipe.cmd("SET").arg(ks.site_pv(&site.site_key)).arg(site.pv);
-            pipe.cmd("SET")
-                .arg(ks.site_uvb(&site.site_key))
-                .arg(site.uv_base);
+            // Install a negative offset only after the actual RESTORE and PFCOUNT succeed.
+            if site.uv_base >= 0 {
+                pipe.cmd("SET")
+                    .arg(ks.site_uvb(&site.site_key))
+                    .arg(site.uv_base);
+            }
             if site.uv_hll.is_none() {
                 pipe.cmd("DEL").arg(ks.site_uv(&site.site_key));
             }
@@ -311,6 +366,7 @@ async fn seed_valkey(
             .await
         {
             Ok(()) => {}
+            Err(e) if site.uv_base < 0 => return Err(e.into()),
             Err(e) => {
                 tracing::warn!("could not restore hll of {}: {e}", site.site_key);
                 let _: Result<(), _> = redis::cmd("DEL")
@@ -471,6 +527,15 @@ pub struct SqliteData {
 
 /// Read a legacy SQLite `data.db` (the storage format before 0.3).
 pub fn read_sqlite(path: &str, skip_visitors: bool) -> Result<SqliteData, String> {
+    read_legacy(path, skip_visitors, false)
+}
+
+/// An automatic handoff must not silently skip or clamp legacy data.
+pub(super) fn read_cutover(path: &str) -> Result<SqliteData, String> {
+    read_legacy(path, false, true)
+}
+
+fn read_legacy(path: &str, skip_visitors: bool, strict: bool) -> Result<SqliteData, String> {
     use rusqlite::OpenFlags;
 
     let conn = rusqlite::Connection::open_with_flags(
@@ -507,6 +572,9 @@ pub fn read_sqlite(path: &str, skip_visitors: bool) -> Result<SqliteData, String
         .map_err(|e| e.to_string())?;
     for row in rows {
         let (key, pv, uv) = row.map_err(|e| e.to_string())?;
+        if strict && (!keys::valid_site_key(&key) || pv < 0 || uv < 0) {
+            return Err("invalid site in cutover snapshot".into());
+        }
         if keys::valid_site_key(&key) {
             out.sites.push((key, pv.max(0), uv.max(0)));
         } else {
@@ -525,11 +593,13 @@ pub fn read_sqlite(path: &str, skip_visitors: bool) -> Result<SqliteData, String
         .map_err(|e| e.to_string())?;
     for row in rows {
         let (key, pv) = row.map_err(|e| e.to_string())?;
-        if let Some((site, path)) = keys::split_page_key(&key.clone()) {
-            if known.contains(site) {
-                out.pages
-                    .push((site.to_string(), key, path.to_string(), pv.max(0)));
+        match keys::split_page_key(&key) {
+            Some((site, path)) if known.contains(site) && (!strict || pv >= 0) => {
+                let (site, path) = (site.to_string(), path.to_string());
+                out.pages.push((site, key, path, pv.max(0)));
             }
+            _ if strict => return Err("invalid or orphan page in cutover snapshot".into()),
+            _ => {}
         }
     }
 
@@ -546,6 +616,8 @@ pub fn read_sqlite(path: &str, skip_visitors: bool) -> Result<SqliteData, String
             let (site, hash) = row.map_err(|e| e.to_string())?;
             if known.contains(&site) {
                 out.visitors.entry(site).or_default().push(hash as u64);
+            } else if strict {
+                return Err("orphan visitor in cutover snapshot".into());
             }
         }
     }

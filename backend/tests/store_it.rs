@@ -5,6 +5,8 @@ mod common;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
+use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+use busuanzi_rs::error::AppError;
 use busuanzi_rs::store::{counters, day, flush, hash, keys, pg, snapshot, Store};
 use common::*;
 
@@ -178,6 +180,73 @@ async fn snapshot_roundtrip_keeps_numbers() {
 }
 
 #[tokio::test]
+async fn legacy_logs_only_are_archived_once_and_do_not_replace_live_data() {
+    let _g = SERIAL.lock().await;
+    let st = store().await;
+    reset(&st).await;
+    hit(&st, "live.test", "/", "alice").await;
+    flush::flush_dirty(&st).await.unwrap();
+    pg::insert_log(&st.pg, "new", "", "").await.unwrap();
+    sqlx::query("INSERT INTO operation_logs (ts,action) VALUES ('2000-01-01', 'expired')")
+        .execute(&st.pg)
+        .await
+        .unwrap();
+
+    let path = std::env::temp_dir().join(format!("bsz-logs-{}.db", rand::random::<u64>()));
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "CREATE TABLE operation_logs (id INTEGER PRIMARY KEY, timestamp TEXT, action TEXT, detail TEXT, ip TEXT);
+         INSERT INTO operation_logs VALUES
+         (1,'2001-02-03 04:05:06','sync','中文','::1'),
+         (7,'2001-02-03 04:05:06','sync','中文','::1');",
+    ).unwrap();
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_busuanzi-rs"))
+            .arg("migrate-sqlite-logs")
+            .arg(&path)
+            .args(args)
+            .env("VALKEY_URL", "valkey://127.0.0.1:1")
+            .output()
+            .unwrap()
+    };
+    let dry_run = run(&["--dry-run"]);
+    assert!(dry_run.status.success(), "{dry_run:?}");
+    assert_eq!(pg::logs(&st.pg, 1, 20).await.unwrap().1, 2);
+    for _ in 0..2 {
+        let result = run(&[]);
+        assert!(result.status.success(), "{result:?}");
+    }
+    db.execute_batch(
+        "UPDATE operation_logs SET detail='changed' WHERE id=7;
+                      INSERT INTO operation_logs VALUES (2,'2001-01-01 00:00:00','x','','');",
+    )
+    .unwrap();
+    assert!(!run(&[]).status.success());
+    db.execute(
+        "UPDATE operation_logs SET timestamp='invalid' WHERE id=1",
+        [],
+    )
+    .unwrap();
+    assert!(!run(&["--dry-run"]).status.success());
+    drop(db);
+    std::fs::remove_file(path).unwrap();
+
+    assert_eq!(pg::prune_logs(&st.pg, 90).await.unwrap(), 1);
+    let (rows, total) = pg::logs(&st.pg, 1, 20).await.unwrap();
+    assert_eq!(total, 3);
+    assert_eq!(rows[0].2, "new");
+    for (_, ts, action, detail, ip) in &rows[1..] {
+        assert_eq!(ts.to_rfc3339(), "2001-02-03T04:05:06+00:00");
+        assert_eq!(
+            (action.as_str(), detail.as_str(), ip.as_str()),
+            ("sync", "中文", "::1")
+        );
+    }
+    assert_eq!(site_row(&st, "live.test").await, Some((1, 1)));
+    assert_eq!(valkey_int(&st, &st.keys.site_pv("live.test")).await, 1);
+}
+
+#[tokio::test]
 async fn legacy_sqlite_import_keeps_uv_continuous() {
     let _g = SERIAL.lock().await;
     let st = store().await;
@@ -222,6 +291,186 @@ async fn legacy_sqlite_import_keeps_uv_continuous() {
     assert_eq!((got.site_pv, got.site_uv), (11, 5));
     let got = hit(&st, "old.test", "/", "u9").await;
     assert_eq!(got.site_uv, 6);
+}
+
+#[tokio::test]
+async fn signed_legacy_import_keeps_the_old_uv_and_all_visitor_hashes() {
+    let _g = SERIAL.lock().await;
+    let st = store().await;
+    reset(&st).await;
+
+    // The old total is 2 but the full HLL estimates 3.
+    let hashes = ["u1", "u2", "u3"].map(hash::visitor_hash).to_vec();
+    let (snap, visitors) = snapshot::from_sqlite(snapshot::SqliteData {
+        sites: vec![("old.test".into(), 10, 2)],
+        visitors: HashMap::from([("old.test".into(), hashes)]),
+        ..Default::default()
+    });
+    let counts = snapshot::apply(&st, &snap, Some(&visitors)).await.unwrap();
+    assert_eq!(counts.visitors, 3);
+    let got = counters::get(&st, "old.test", "old.test:/").await.unwrap();
+    assert_eq!((got.site_pv, got.site_uv), (10, 2));
+    let row = pg::get_site(&st.pg, "old.test").await.unwrap().unwrap();
+    assert_eq!((row.2, row.3), (2, -1));
+    assert!(row.5.is_some());
+    for who in ["u1", "u2", "u3"] {
+        assert_eq!(hit(&st, "old.test", "/", who).await.site_uv, 2);
+    }
+    assert_eq!(hit(&st, "old.test", "/", "u4").await.site_uv, 3);
+}
+
+#[tokio::test]
+async fn signed_json_roundtrip_keeps_zero_uv_and_deduplicates() {
+    let _g = SERIAL.lock().await;
+    let st = store().await;
+    reset(&st).await;
+
+    hit(&st, "s.test", "/", "u1").await;
+    hit(&st, "s.test", "/", "u2").await;
+    counters::set_site_uv_base(&st, "s.test", -2).await.unwrap();
+    flush::flush_dirty(&st).await.unwrap();
+    let json = serde_json::to_vec(&snapshot::export(&st).await.unwrap()).unwrap();
+    let back: snapshot::Snapshot = serde_json::from_slice(&json).unwrap();
+    assert_eq!(back.sites[0].uv_base, -2);
+
+    reset(&st).await;
+    snapshot::apply(&st, &back, Some(&HashMap::new()))
+        .await
+        .unwrap();
+    assert_eq!(site_row(&st, "s.test").await, Some((2, 0)));
+    assert_eq!(hit(&st, "s.test", "/", "u1").await.site_uv, 0);
+    assert_eq!(hit(&st, "s.test", "/", "u3").await.site_uv, 1);
+}
+
+#[tokio::test]
+async fn signed_json_rejects_unusable_offsets_before_replacing_data() {
+    let _g = SERIAL.lock().await;
+    let st = store().await;
+    reset(&st).await;
+
+    hit(&st, "s.test", "/", "u1").await;
+    flush::flush_dirty(&st).await.unwrap();
+    let mut snap = snapshot::export(&st).await.unwrap();
+    let hll = snap.sites[0].uv_hll.take().unwrap();
+    let pv_dump: Vec<u8> = redis::cmd("DUMP")
+        .arg(st.keys.site_pv("s.test"))
+        .query_async(&mut st.valkey.clone())
+        .await
+        .unwrap();
+    snap.sites[0].pv = 99;
+    for (base, dump) in [
+        (-1, None),
+        (-1, Some(B64.encode([1, 2, 3]))), // RESTORE fails
+        (-1, Some(B64.encode(pv_dump))),   // RESTORE works but PFCOUNT fails
+        (-2, Some(hll.clone())),           // only one visitor
+        (i64::MIN, Some(hll)),
+    ] {
+        snap.sites[0].uv_base = base;
+        snap.sites[0].uv_hll = dump;
+        let result = snapshot::apply(&st, &snap, None).await;
+        assert!(matches!(result, Err(AppError::BadRequest(_))), "{result:?}");
+        assert_eq!(site_row(&st, "s.test").await, Some((1, 1)));
+        let got = counters::get(&st, "s.test", "s.test:/").await.unwrap();
+        assert_eq!((got.site_pv, got.site_uv), (1, 1));
+    }
+}
+
+#[tokio::test]
+async fn signed_merge_applies_the_source_offset_to_the_union() {
+    let _g = SERIAL.lock().await;
+    let st = store().await;
+    reset(&st).await;
+
+    hit(&st, "a.test", "/", "u1").await;
+    hit(&st, "a.test", "/", "u2").await;
+    counters::set_site_uv_base(&st, "a.test", -1).await.unwrap();
+    hit(&st, "b.test", "/", "u3").await;
+    counters::merge_site(&st, "a.test", "b.test", &[])
+        .await
+        .unwrap();
+    let totals = counters::site_totals(&st, &["b.test".into()])
+        .await
+        .unwrap();
+    assert_eq!(totals["b.test"], (3, 2));
+    assert_eq!(hit(&st, "b.test", "/", "u2").await.site_uv, 2);
+}
+
+#[tokio::test]
+async fn signed_merge_bounds_the_offset_when_visitor_sets_overlap() {
+    let _g = SERIAL.lock().await;
+    let st = store().await;
+    reset(&st).await;
+
+    for site in ["a.test", "b.test"] {
+        for who in ["u1", "u2", "u3"] {
+            hit(&st, site, "/", who).await;
+        }
+        counters::set_site_uv_base(&st, site, -2).await.unwrap();
+    }
+    counters::merge_site(&st, "a.test", "b.test", &[])
+        .await
+        .unwrap();
+    flush::flush_keys(&st, &["b.test".into()], &[])
+        .await
+        .unwrap();
+    // Applying both offsets unconditionally would persist UV = 3 - 4 = -1.
+    assert_eq!(site_row(&st, "b.test").await, Some((6, 0)));
+    assert_eq!(hit(&st, "b.test", "/", "u4").await.site_uv, 1);
+}
+
+#[tokio::test]
+async fn signed_merge_restores_against_the_merged_hll() {
+    let _g = SERIAL.lock().await;
+    let st = store().await;
+    reset(&st).await;
+
+    let (snap, visitors) = snapshot::from_sqlite(snapshot::SqliteData {
+        sites: vec![("a.test".into(), 3, 1), ("b.test".into(), 1, 1)],
+        visitors: HashMap::from([
+            (
+                "a.test".into(),
+                ["u1", "u2", "u3"].map(hash::visitor_hash).to_vec(),
+            ),
+            ("b.test".into(), vec![hash::visitor_hash("u4")]),
+        ]),
+        ..Default::default()
+    });
+    snapshot::apply(&st, &snap, Some(&visitors)).await.unwrap();
+    counters::merge_site(&st, "a.test", "b.test", &[])
+        .await
+        .unwrap();
+    pg::merge_site(&st.pg, "a.test", "b.test").await.unwrap();
+    flush::flush_keys(&st, &["b.test".into()], &[])
+        .await
+        .unwrap();
+    assert_eq!(site_row(&st, "b.test").await, Some((4, 2)));
+
+    st.clear_valkey().await.unwrap();
+    flush::reconcile(&st, &[st.today()]).await.unwrap();
+    assert_eq!(site_row(&st, "b.test").await, Some((4, 2)));
+    assert_eq!(hit(&st, "b.test", "/", "u1").await.site_uv, 2);
+}
+
+#[tokio::test]
+async fn signed_merge_into_new_site_preserves_deduplication_after_recovery() {
+    let _g = SERIAL.lock().await;
+    let st = store().await;
+    reset(&st).await;
+
+    hit(&st, "a.test", "/", "u1").await;
+    counters::set_site_uv_base(&st, "a.test", -1).await.unwrap();
+    flush::flush_dirty(&st).await.unwrap();
+    counters::merge_site(&st, "a.test", "new.test", &[])
+        .await
+        .unwrap();
+    pg::merge_site(&st.pg, "a.test", "new.test").await.unwrap();
+    flush::flush_keys(&st, &["new.test".into()], &[])
+        .await
+        .unwrap();
+
+    st.clear_valkey().await.unwrap();
+    flush::reconcile(&st, &[st.today()]).await.unwrap();
+    assert_eq!(hit(&st, "new.test", "/", "u1").await.site_uv, 0);
 }
 
 #[tokio::test]
