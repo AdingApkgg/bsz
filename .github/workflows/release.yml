@@ -257,9 +257,10 @@ jobs:
           git tag ${{ github.event.inputs.tag }} || true
           git push origin ${{ github.event.inputs.tag }} || true
 
-      - name: Download all artifacts
+      - name: Download release binaries
         uses: actions/download-artifact@v4
         with:
+          pattern: ${{ env.BINARY_NAME }}-*
           path: artifacts
 
       - name: List artifacts
