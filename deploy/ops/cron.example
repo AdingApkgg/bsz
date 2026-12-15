@@ -1,0 +1,5 @@
+# User crontab; review paths, account, time zone and credentials before uncommenting.
+# PATH=/usr/local/bin:/usr/bin:/bin
+# 17 2 * * * /usr/bin/python3 -B /opt/bsz/deploy/ops/ops.py /etc/bsz-ops/config.json backup
+# */5 * * * * /usr/bin/python3 -B /opt/bsz/deploy/ops/ops.py /etc/bsz-ops/config.json monitor
+# 33 9 * * 1 /usr/bin/python3 -B /opt/bsz/deploy/ops/ops.py /etc/bsz-ops/config.json check

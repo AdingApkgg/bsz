@@ -93,6 +93,9 @@ jobs:
           bun run format:check
           bun run lint
 
+      - name: Test counter script and admin helpers
+        run: bun test packages
+
       - name: TypeScript typecheck
         run: bun run typecheck
 
@@ -113,6 +116,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+
+      - name: Test backup, alerts and updates offline
+        run: python3 -m unittest discover -s deploy/ops
 
       - name: Validate docker-compose.yml
         env:

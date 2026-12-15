@@ -12,7 +12,7 @@
 		-Server
 	}
 
-	@api path /api /api/* /ping
+	@api path /api /api/* /ping /health /ready
 	handle @api {
 		request_body {
 			max_size {$MAX_BODY_SIZE:100MB}
