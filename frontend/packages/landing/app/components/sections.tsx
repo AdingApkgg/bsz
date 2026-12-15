@@ -8,8 +8,10 @@ import {
   PUT_CODE,
   QUICKSTART_STEP1,
   QUICKSTART_STEP2,
-  QUICKSTART_STEP3,
   RESPONSE_CODE,
+  SILENT,
+  SPA_AUTO,
+  SPA_MANUAL,
 } from "~/snippets";
 import { Code } from "./CodeBlock";
 import { DocCard } from "./Section";
@@ -114,9 +116,15 @@ export function ResponseSection({ locale, delay }: FeaturesProps) {
 }
 
 const QUICKSTART_STEPS = [
-  ["quickstart_step1", QUICKSTART_STEP1],
-  ["quickstart_step2", QUICKSTART_STEP2],
-  ["quickstart_step3", QUICKSTART_STEP3],
+  ["quickstart_step1", "quickstart_step1_text", QUICKSTART_STEP1],
+  ["quickstart_step2", "quickstart_step2_text", QUICKSTART_STEP2],
+  ["quickstart_step3", "quickstart_step3_text", null],
+] as const;
+
+const VARIANTS = [
+  ["silent_script", SILENT],
+  ["spa_auto", SPA_AUTO],
+  ["spa_manual", SPA_MANUAL],
 ] as const;
 
 export function QuickStartSection({ locale, delay }: FeaturesProps) {
@@ -128,21 +136,27 @@ export function QuickStartSection({ locale, delay }: FeaturesProps) {
       delay={delay}
     >
       <ol className="flex flex-col gap-4">
-        {QUICKSTART_STEPS.map(([label, code], index) => (
+        {QUICKSTART_STEPS.map(([label, hint, code], index) => (
           <li key={label} className="relative pl-9">
             <span className="absolute top-0 left-0 inline-flex size-6 items-center justify-center rounded-full bg-kumo-brand text-xs font-semibold text-white">
               {index + 1}
             </span>
-            {/* h-6 keeps the title on the same line as its number badge. */}
-            <h3 className="flex h-6 items-center text-base font-medium text-kumo-strong">
-              {t(label, locale)}
-            </h3>
-            <div className="mt-2">
-              <Code code={code} />
-            </div>
+            <h3 className="text-base font-medium text-kumo-strong">{t(label, locale)}</h3>
+            <p className="my-2 text-sm text-kumo-subtle">{t(hint, locale)}</p>
+            {code && <Code lang="html" code={code} />}
           </li>
         ))}
       </ol>
+      <details className="text-sm text-kumo-subtle">
+        <summary className="cursor-pointer font-medium text-kumo-strong">{t("variants", locale)}</summary>
+        <p className="mt-3">{t("variants_hint", locale)}</p>
+        {VARIANTS.map(([label, code]) => (
+          <div key={label} className="mt-4 space-y-2">
+            <p>{t(label, locale)}</p>
+            <Code lang="html" code={code} />
+          </div>
+        ))}
+      </details>
     </DocCard>
   );
 }

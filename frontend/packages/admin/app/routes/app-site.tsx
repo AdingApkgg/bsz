@@ -21,12 +21,16 @@ import {
 } from "@phosphor-icons/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type MetaArgs, type MetaDescriptor, useNavigate, useParams } from "react-router";
+import { AnalyticsChange } from "~/components/AnalyticsChange";
+import { AnalyticsRange } from "~/components/AnalyticsRange";
 import { PageHeader } from "~/components/app-shell/PageHeader";
 import { DailyTrendChart } from "~/components/charts/DailyTrendChart";
 import { DeleteResource } from "~/components/kumo/delete-resource/delete-resource";
 import { EmbedSnippetCard } from "~/components/site/EmbedSnippetCard";
+import { Sharing } from "~/components/site/Sharing";
 import { PageTrendDialog } from "~/components/site/PageTrendDialog";
 import { TablePager } from "~/components/ui/TablePager";
+import { windowStats } from "~/lib/analytics";
 import {
   api,
   batchDeletePages,
@@ -89,18 +93,6 @@ function parseCount(raw: string): number | null {
   if (!/^\d+$/.test(trimmed)) return null;
   const n = Number(trimmed);
   return Number.isSafeInteger(n) ? n : null;
-}
-
-function formatDeltaPct(
-  current: number,
-  previous: number,
-): { text: string; tone: "up" | "down" | "flat" } | null {
-  if (previous <= 0) return null;
-  const pct = ((current - previous) / previous) * 100;
-  const rounded = Math.abs(pct) >= 100 ? Math.round(pct) : Number(pct.toFixed(1));
-  if (rounded > 0) return { text: `+${rounded}%`, tone: "up" };
-  if (rounded < 0) return { text: `${rounded}%`, tone: "down" };
-  return { text: "0%", tone: "flat" };
 }
 
 async function fetchSiteRow(siteKey: string): Promise<SiteKey | null> {
@@ -307,23 +299,7 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
 
   // Compute current vs previous window stats
   const period = useMemo(() => {
-    if (dailyAll === null) return null;
-    const split = Math.max(0, dailyAll.length - days);
-    const previous = dailyAll.slice(0, split);
-    const current = dailyAll.slice(split);
-    const curPv = current.reduce((s, p) => s + p.pv, 0);
-    const curUv = current.reduce((s, p) => s + p.uv, 0);
-    const prevPv = previous.reduce((s, p) => s + p.pv, 0);
-    const prevUv = previous.reduce((s, p) => s + p.uv, 0);
-    const avgPv = current.length > 0 ? Math.round(curPv / current.length) : 0;
-    return {
-      current,
-      curPv,
-      curUv,
-      avgPv,
-      pvDelta: formatDeltaPct(curPv, prevPv),
-      uvDelta: formatDeltaPct(curUv, prevUv),
-    };
+    return dailyAll === null ? null : windowStats(dailyAll, days);
   }, [dailyAll, days]);
 
   const tableDays = useMemo(() => (period ? [...period.current].reverse() : []), [period]);
@@ -600,19 +576,6 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
     }
   }
 
-  function DeltaSpan({ delta }: { delta: ReturnType<typeof formatDeltaPct> }) {
-    if (!delta) return null;
-    const color =
-      delta.tone === "up"
-        ? "text-kumo-success"
-        : delta.tone === "down"
-          ? "text-kumo-danger"
-          : "text-kumo-subtle";
-    return (
-      <span className={`font-medium tabular ${color}`}>{t("site.delta_vs_prev", { delta: delta.text })}</span>
-    );
-  }
-
   return (
     <div className="page flex flex-col gap-6">
       <PageHeader
@@ -673,12 +636,12 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
                 }}
                 className="h-12 w-full text-2xl font-semibold tabular"
               />
-              {period && (
-                <div className="flex items-center gap-2 text-xs text-kumo-subtle tabular">
+              {period && period.current.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 text-xs text-kumo-subtle tabular">
                   <span>
-                    {t(`trend.days_${days}` as const)}: {period.curPv.toLocaleString()}
+                    {t("overview.period_window", { days, value: `${period.pv.toLocaleString()} PV` })}
                   </span>
-                  <DeltaSpan delta={period.pvDelta} />
+                  <AnalyticsChange value={period.pv} previous={period.previous?.pv ?? null} />
                 </div>
               )}
             </div>
@@ -709,12 +672,15 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
                 }}
                 className="h-12 w-full text-2xl font-semibold tabular"
               />
-              {period && (
-                <div className="flex items-center gap-2 text-xs text-kumo-subtle tabular">
+              {period && period.current.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 text-xs text-kumo-subtle tabular">
                   <span>
-                    {t(`trend.days_${days}` as const)}: {period.curUv.toLocaleString()}
+                    {t("overview.period_window", {
+                      days,
+                      value: `${t("site.daily_uv")} ${period.dailyUv.toLocaleString()}`,
+                    })}
                   </span>
-                  <DeltaSpan delta={period.uvDelta} />
+                  <AnalyticsChange value={period.dailyUv} previous={period.previous?.dailyUv ?? null} />
                 </div>
               )}
             </div>
@@ -737,7 +703,7 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
               <div className="text-2xl font-semibold text-kumo-strong tabular">
                 {sitePageCount.toLocaleString()}
               </div>
-              {period && (
+              {period && period.current.length > 0 && (
                 <div className="text-xs text-kumo-subtle tabular">
                   {t("site.page_trend_avg")}: {period.avgPv.toLocaleString()} PV
                 </div>
@@ -755,17 +721,21 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
             <Text variant="heading" as="h2">
               {t("site.daily_trend")}
             </Text>
-            {period && (
+            {period && period.current.length > 0 && (
               <div className="flex flex-wrap items-center gap-2 text-xs text-kumo-subtle tabular">
                 <span>
                   {t("site.period_summary", {
                     days,
-                    pv: period.curPv.toLocaleString(),
-                    uv: period.curUv.toLocaleString(),
+                    pv: period.pv.toLocaleString(),
+                    uv: period.dailyUv.toLocaleString(),
                     avg: period.avgPv.toLocaleString(),
                   })}
                 </span>
-                <DeltaSpan delta={period.pvDelta} />
+                {period.previous && (
+                  <span>
+                    PV <AnalyticsChange value={period.pv} previous={period.previous.pv} />
+                  </span>
+                )}
               </div>
             )}
           </div>
@@ -836,6 +806,10 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
           )}
         </div>
       </LayerCard>
+
+      {token && !missing && siteKey && (
+        <AnalyticsRange key={`${conn?.id}:${conn?.baseUrl}`} siteKey={siteKey} />
+      )}
 
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -1023,6 +997,8 @@ function SiteDetail({ siteKey }: { siteKey: string }) {
           </TablePager>
         </LayerCard>
       </div>
+
+      {!missing && <Sharing siteKey={siteKey} />}
 
       <EmbedSnippetCard
         baseUrl={conn?.baseUrl ?? "https://your-backend.example.com"}

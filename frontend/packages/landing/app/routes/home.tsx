@@ -43,10 +43,10 @@ export default function Home() {
         <SiteHeader locale={locale} />
         <Hero locale={locale} />
         <Stats locale={locale} delay={60} />
-        <Features locale={locale} delay={100} />
-        <ApiSection locale={locale} delay={140} />
-        <ResponseSection locale={locale} delay={180} />
-        <QuickStartSection locale={locale} delay={220} />
+        <QuickStartSection locale={locale} delay={100} />
+        <Features locale={locale} delay={140} />
+        <ApiSection locale={locale} delay={180} />
+        <ResponseSection locale={locale} delay={220} />
         <ExampleSection locale={locale} delay={260} />
         <GetSection locale={locale} delay={300} />
         <PutSection locale={locale} delay={340} />

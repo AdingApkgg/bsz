@@ -31,6 +31,22 @@ Visitor identity comes from a `busuanziId` cookie (MD5(IP + User-Agent)
 in uppercase hex, 1-year lifetime). The scheme is wire-compatible with
 the original busuanzi service, so existing client snippets keep working.
 
+## One-line self-hosted setup
+
+Serve the landing asset and API side by side. Replace the example host:
+
+```html
+<script defer src="https://bsz.example.com/bsz.js"></script>
+```
+
+Counts once on load. Optional IDs: bsz_site_pv, bsz_site_uv, bsz_page_pv
+or legacy busuanzi_value_* with busuanzi_container_*. For PUT without
+rendering add data-display="none". For SPAs choose data-spa="auto" or
+data-spa="manual" (call window.bsz.track() on first render and each
+route commit, no automatic visits). Only path changes count.
+Do not combine with other writes or retry. POST 202 buffered means queued,
+403 means check allowed origin, 429 means rate limited.
+
 ## HTTP API
 
 All API endpoints live under the backend you deploy yourself. The
@@ -45,7 +61,9 @@ Replace `<your-backend>` with your deployed origin (e.g. `https://bsz.example.co
 const res = await fetch("<your-backend>/api", {
   method: "POST",
   credentials: "include",
-  headers: { "x-bsz-referer": location.href },
+  referrerPolicy: "origin",
+  redirect: "error",
+  headers: { "x-bsz-referer": location.origin + location.pathname },
 });
 const { data } = await res.json();
 // data.site_pv, data.site_uv, data.page_pv
@@ -57,8 +75,9 @@ Useful for dashboards that should not inflate their own counts.
 
 ```javascript
 const res = await fetch("<your-backend>/api", {
-  credentials: "include",
-  headers: { "x-bsz-referer": location.href },
+  credentials: "omit",
+  referrerPolicy: "no-referrer",
+  headers: { "x-bsz-referer": location.origin + location.pathname },
 });
 ```
 
@@ -71,7 +90,9 @@ display the numbers.
 await fetch("<your-backend>/api", {
   method: "PUT",
   credentials: "include",
-  headers: { "x-bsz-referer": location.href },
+  referrerPolicy: "origin",
+  redirect: "error",
+  headers: { "x-bsz-referer": location.origin + location.pathname },
 });
 ```
 
@@ -81,7 +102,7 @@ Returns 200 OK if the backend is reachable.
 
 ## Required headers
 
-- `x-bsz-referer` — full URL of the page being counted. The backend
+- `x-bsz-referer` — page origin and path (no query or fragment). The backend
   uses this (not the browser-sent `Referer`) to identify the page,
   so it works for cross-origin embeds.
 
@@ -98,8 +119,7 @@ Returns 200 OK if the backend is reachable.
 }
 ```
 
-`success: false` indicates a request that was accepted but not
-counted — typically a malformed `x-bsz-referer`.
+Only treat HTTP 200 with `success: true` as confirmed totals.
 
 ## Cookies
 

@@ -103,7 +103,7 @@ effectively a static page with no live target.
 
 ## Response shape
 
-All three counting endpoints (`POST /api`, `GET /api`) return:
+HTTP 200 from `POST /api` and `GET /api` returns:
 
 ```json
 {
@@ -116,49 +116,43 @@ All three counting endpoints (`POST /api`, `GET /api`) return:
 }
 ```
 
-- `success: false` indicates the request was accepted but not counted —
-  typically a malformed `x-bsz-referer`.
-- `PUT /api` returns `204 No Content` on success; no body to parse.
+- POST 202 with `buffered: true` is queued, not confirmed. Never resend.
+- `PUT /api` returns `204 No Content` even when queued; no body to parse.
 
 ---
 
 ## Quick start
 
-Three steps to add visitor stats to any HTML page.
+Serve the landing asset `/bsz.js` and backend `/api` side by side on
+your own host. Replace the example host. Include once per page:
 
-### 1. Send the request
-
-```javascript
-const res = await fetch("<your-backend>/api", {
-  method: "POST",
-  credentials: "include",
-  headers: { "x-bsz-referer": location.href },
-});
+```html
+<script defer src="https://bsz.example.com/bsz.js"></script>
 ```
 
-### 2. Parse the response
+One POST on load even without placeholders. Optional display:
 
-```javascript
-const { success, data } = await res.json();
-// data.site_pv  → total site page views
-// data.site_uv  → unique site visitors
-// data.page_pv  → views for the current page
+```html
+<span id="bsz_site_pv">-</span> / <span id="bsz_site_uv">-</span> / <span id="bsz_page_pv">-</span>
 ```
 
-### 3. Render
+Legacy busuanzi_value_* and busuanzi_container_* IDs still work.
+Add `data-display="none"` for PUT without DOM updates. For SPAs choose
+`data-spa="auto"` (initial page and path changes via pushState,
+replaceState or popstate) or `data-spa="manual"` (no automatic visits;
+call `window.bsz.track()` on first render and each route commit after
+loading). Consecutive identical paths count once. Ignore query and hash.
 
-```javascript
-document.getElementById("pv").textContent = data.site_pv;
-document.getElementById("uv").textContent = data.site_uv;
-document.getElementById("ppv").textContent = data.page_pv;
-```
+Read a GET baseline before visiting the target page, then compare page_pv.
+Reads do not test write permission. Other visits can cause increases.
+On the target, check allowed origin for 403 and rate limits for 429.
+Do not retry a write or combine the script with other counting calls.
 
 ---
 
 ## Full example
 
-A self-contained snippet you can paste into any HTML page. Swap the URL
-for your backend.
+Direct API alternative to the script. Swap the URL for your backend.
 
 ```html
 <p>Site views <span id="pv">…</span> · Visitors <span id="uv">…</span></p>
@@ -169,7 +163,9 @@ for your backend.
   const res = await fetch("https://your-backend.example.com/api", {
     method: "POST",
     credentials: "include",
-    headers: { "x-bsz-referer": location.href },
+    referrerPolicy: "origin",
+    redirect: "error",
+    headers: { "x-bsz-referer": location.origin + location.pathname },
   });
   const { success, data } = await res.json();
   if (!success) return;
@@ -207,7 +203,9 @@ counts on the same page.
 fetch("<your-backend>/api", {
   method: "PUT",
   credentials: "include",
-  headers: { "x-bsz-referer": location.href },
+  referrerPolicy: "origin",
+  redirect: "error",
+  headers: { "x-bsz-referer": location.origin + location.pathname },
 });
 ```
 
@@ -215,7 +213,7 @@ fetch("<your-backend>/api", {
 
 ## Headers
 
-- `x-bsz-referer` (required) — full URL of the page being counted. The
+- `x-bsz-referer` (required) — page origin and path (no query or fragment). The
   backend uses this (not the browser-sent `Referer`) to identify the
   page, so it keeps working for cross-origin embeds where the browser
   strips Referer.
