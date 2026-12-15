@@ -146,14 +146,14 @@ fn format_tz(offset: FixedOffset) -> String {
     format!("{sign}{hours:02}:{mins:02}")
 }
 
-fn since(st: &Store, days: i64) -> NaiveDate {
+pub(super) fn since(st: &Store, days: i64) -> NaiveDate {
     day::shift_days(&st.today(), -(days - 1))
         .and_then(|d| d.parse().ok())
         .unwrap_or_else(|| chrono::Utc::now().date_naive())
 }
 
 /// Zero-fill a sparse `{(day, pv, uv)}` series over `days` days.
-fn fill(rows: &[(NaiveDate, i64, i64)], st: &Store, days: i64) -> Vec<Value> {
+pub(super) fn fill(rows: &[(NaiveDate, i64, i64)], st: &Store, days: i64) -> Vec<Value> {
     let mut by_day = std::collections::HashMap::new();
     for (d, pv, uv) in rows {
         by_day.insert(*d, (*pv, *uv));

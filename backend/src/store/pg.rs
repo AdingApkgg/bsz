@@ -319,8 +319,8 @@ pub async fn daily_totals(
 }
 
 /// day, pv, uv
-pub async fn daily_site(
-    pool: &PgPool,
+pub async fn daily_site<'e>(
+    pool: impl sqlx::Executor<'e, Database = sqlx::Postgres>,
     site: &str,
     since: NaiveDate,
 ) -> Result<Vec<(NaiveDate, i64, i64)>, sqlx::Error> {
@@ -774,7 +774,7 @@ pub async fn merge_site(pool: &PgPool, source: &str, target: &str) -> Result<(),
     sqlx::query(
         "INSERT INTO site_daily (site_key, day, pv, uv) \
          SELECT $2, day, pv, uv FROM site_daily WHERE site_key = $1 \
-         ON CONFLICT (site_key, day) DO UPDATE SET pv = site_daily.pv + EXCLUDED.pv, uv = GREATEST(site_daily.uv, EXCLUDED.uv)",
+         ON CONFLICT (site_key, day) DO UPDATE SET pv = site_daily.pv + EXCLUDED.pv, uv = GREATEST(site_daily.uv, EXCLUDED.uv), uv_hll = NULL, uv_hll_pv = NULL",
     )
     .bind(source)
     .bind(target)

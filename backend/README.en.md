@@ -45,6 +45,10 @@ On startup, SQL migrations in `migrations/` run automatically and today's Valkey
 | `RATE_LIMIT` | Public `/api` requests per IP per 10s (`0` disables) | `120` |
 | `MAX_BODY_SIZE` | Upload size limit (e.g. `100MB`) | `100MB` |
 | `LOG_RETENTION_DAYS` | Native audit log retention days (`0` keeps forever) | `90` |
+| `SITE_ALIASES` | Opt-in comma-separated site aliases (e.g. `www.example.org=example.org`); reads and writes map to the canonical site key | _(empty)_ |
+| `NORMALIZE_PATHS` | Opt-in path normalization (`/index.html` → `/`, trailing slash) | `false` |
+| `FILTER_BOTS` | Opt-in User-Agent bot filtering | `false` |
+| `TRAFFIC_SPIKE_THRESHOLD` | Per-process accepted writes in 60s that flag anomalous traffic (`0` disables) | `0` |
 
 See [`example/env.example`](example/env.example) for a template.
 
@@ -73,6 +77,9 @@ curl -X PUT http://localhost:12700/api -H "x-bsz-referer: https://example.com/pa
 
 # Health check
 curl http://localhost:12700/ping
+# Liveness / dependency readiness (public, no auth)
+curl http://localhost:12700/health
+curl http://localhost:12700/ready
 ```
 
 Response shape:
@@ -111,6 +118,11 @@ All admin endpoints live under `/api/admin/` and require `Authorization: Bearer 
 | GET | `/api/admin/export` | Download JSON snapshot (`busuanzi-YYYYMMDD-HHMMSS.json`) |
 | GET | `/api/admin/export/csv?site_key=` | Download CSV (no parameter: all sites; with `site_key`: that site's pages) |
 | POST | `/api/admin/import` | Upload JSON snapshot or legacy SQLite `data.db` to replace data |
+| POST | `/api/admin/import/preview` | Preview a JSON / SQLite import (counts, conflicts, HLL reset) without writing |
+| GET | `/api/admin/status` | Dependency health and runtime status (PostgreSQL, Valkey, origin-cache degradation, cutover buffer, oldest dirty age, traffic signal) |
+| GET | `/api/admin/traffic` | Per-process 60s traffic window, filtered bot count and latest spike |
+| GET | `/api/admin/analytics?from=&to=[&site_key=][&format=csv]` | Date-range report: PV/UV, comparison, popular/rising/falling/new pages, share and daily HLL coverage |
+| GET/POST/DELETE | `/api/admin/grants` | Manage read/share report tokens; token holders call `/api/report` and `/api/report/pages` (Bearer only, no page paths) |
 | POST | `/api/admin/sync/upload` | Upload sitemap XML (returns `sync_id`) |
 | POST | `/api/admin/sync/ticket` | Issue a 60s single-use SSE ticket |
 | GET | `/api/admin/sync?ticket=...&sitemap_url=...` | SSE: sync historical stats from legacy busuanzi |

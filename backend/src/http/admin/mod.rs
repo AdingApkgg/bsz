@@ -19,12 +19,16 @@ use crate::store::{flush, Store};
 
 use super::admin_auth::admin_auth;
 
+mod analytics;
 mod data;
+mod grants;
 mod keys;
 mod logs;
 mod pages;
 mod stats;
 mod sync;
+
+pub(super) use grants::reports;
 
 /// Bring PostgreSQL up to date before reading or changing anything.
 pub(crate) async fn settle(st: &Store) -> Result<(), crate::error::AppError> {
@@ -57,11 +61,19 @@ pub fn router(st: Arc<Store>) -> Router {
         .route("/stats/sites/daily", get(stats::sites_daily))
         .route("/sites/{site_key}/daily", get(stats::site_daily))
         .route("/info", get(stats::info))
+        .route("/status", get(super::health::status))
+        .route("/traffic", get(super::traffic::stats))
+        .route(
+            "/grants",
+            get(grants::list).post(grants::issue).delete(grants::revoke),
+        )
         .route("/logs", get(logs::list))
         .route("/logs/actions", get(logs::actions))
         .route("/export", get(data::export))
         .route("/export/csv", get(data::export_csv))
         .route("/import", post(data::import))
+        .route("/import/preview", post(data::preview))
+        .route("/analytics", get(analytics::report))
         .route("/sync", get(sync::stream))
         .route("/sync/upload", post(sync::upload))
         .route("/sync/ticket", post(sync::ticket))

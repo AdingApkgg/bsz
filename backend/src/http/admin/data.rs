@@ -2,7 +2,7 @@
 //!
 //! Exports are JSON. Imports accept that JSON or a legacy SQLite `data.db`.
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use axum::{
     body::Body,
@@ -145,14 +145,12 @@ pub async fn export_csv(
         .map_err(|e| AppError::BadRequest(e.to_string()))
 }
 
-/// POST /import — multipart field `file`: a JSON snapshot or a legacy `data.db`.
-/// Replaces everything.
-pub async fn import(
-    State(st): State<Arc<Store>>,
-    headers: HeaderMap,
-    mut multipart: Multipart,
-) -> AppResult<Json<Value>> {
-    let ip = crate::http::client_ip(&headers, None);
+struct Upload {
+    snap: snapshot::Snapshot,
+    visitors: Option<HashMap<String, Vec<u64>>>,
+}
+
+async fn parse_upload(mut multipart: Multipart) -> AppResult<Upload> {
     let mut data: Option<Vec<u8>> = None;
     while let Some(field) = multipart
         .next_field()
@@ -174,34 +172,48 @@ pub async fn import(
         .filter(|d| !d.is_empty())
         .ok_or_else(|| AppError::BadRequest("请上传 data.db 文件或 JSON 快照".into()))?;
 
-    settle(&st).await?;
-    let first = data.iter().find(|b| !b.is_ascii_whitespace()).copied();
-    let (snap, visitors) = if data.starts_with(b"SQLite format 3\0") {
-        let path = std::env::temp_dir().join(stamped_name("db"));
-        tokio::fs::write(&path, &data)
-            .await
-            .map_err(|e| AppError::BadRequest(format!("写入临时文件失败: {e}")))?;
-        let for_task = path.clone();
-        let result = tokio::task::spawn_blocking(move || {
-            snapshot::read_sqlite(for_task.to_str().unwrap_or_default(), false)
-        })
-        .await;
-        let _ = tokio::fs::remove_file(&path).await;
-        let sqlite = result
-            .map_err(|e| AppError::BadRequest(format!("内部错误: {e}")))?
-            .map_err(AppError::BadRequest)?;
-        snapshot::from_sqlite(sqlite)
-    } else if first == Some(b'{') {
-        let snap: snapshot::Snapshot = serde_json::from_slice(&data)
-            .map_err(|e| AppError::BadRequest(format!("无效的 JSON 快照: {e}")))?;
-        (snap, Default::default())
-    } else {
-        return Err(AppError::BadRequest(
-            "无效的文件：需要 data.db 或 JSON 快照".into(),
-        ));
-    };
+    tokio::task::spawn_blocking(move || {
+        if data.starts_with(b"SQLite format 3\0") {
+            let sqlite = snapshot::read_upload(data).map_err(AppError::BadRequest)?;
+            let (snap, visitors) = snapshot::from_sqlite(sqlite);
+            Ok(Upload {
+                snap,
+                visitors: Some(visitors),
+            })
+        } else if data.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{') {
+            let snap = serde_json::from_slice(&data)
+                .map_err(|e| AppError::BadRequest(format!("无效的 JSON 快照: {e}")))?;
+            Ok(Upload {
+                snap,
+                visitors: None,
+            })
+        } else {
+            Err(AppError::BadRequest(
+                "无效的文件：需要 data.db 或 JSON 快照".into(),
+            ))
+        }
+    })
+    .await
+    .map_err(|e| AppError::BadRequest(format!("内部错误: {e}")))?
+}
 
-    let counts = snapshot::apply(&st, &snap, Some(&visitors)).await?;
+/// POST /import/preview — same multipart `file`, no flush, replacement or audit write.
+pub async fn preview(State(st): State<Arc<Store>>, multipart: Multipart) -> AppResult<Json<Value>> {
+    let Upload { snap, visitors } = parse_upload(multipart).await?;
+    let summary = snapshot::preview(&st, &snap, visitors.as_ref()).await?;
+    Ok(ok(json!({ "success": true, "data": summary })))
+}
+
+/// POST /import — multipart field `file`: a JSON snapshot or a legacy `data.db`.
+/// Replaces everything.
+pub async fn import(
+    State(st): State<Arc<Store>>,
+    headers: HeaderMap,
+    multipart: Multipart,
+) -> AppResult<Json<Value>> {
+    let ip = crate::http::client_ip(&headers, None);
+    let Upload { snap, visitors } = parse_upload(multipart).await?;
+    let counts = snapshot::apply(&st, &snap, visitors.as_ref()).await?;
     st.log(
         "import",
         format!(

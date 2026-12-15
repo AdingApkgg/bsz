@@ -51,6 +51,7 @@ pub(super) fn append_hit(
         .arg(ks.page_pv(site, page_key))
         .cmd("INCR")
         .arg(ks.page_day_pv(site, page_key, day));
+    super::flush::append_hit_markers(pipe, ks, site, page_key, day);
 }
 
 /// Count one visit (POST /api): PV for site + page, UV for site (lifetime + today).
@@ -80,7 +81,7 @@ pub async fn record(
         .query_async(&mut con)
         .await?;
 
-    st.dirty.mark_page(site, page_key);
+    st.dirty.mark_page_on(site, page_key, &day);
 
     Ok(Counts {
         site_pv: non_neg(int(&vals[0])?),
@@ -145,16 +146,17 @@ async fn get_pg(st: &Store, site: &str, page_key: &str) -> Result<Counts, AppErr
 pub async fn put(st: &Store, site: &str, page_key: &str, identity: &str) -> Result<(), AppError> {
     let mut con = st.valkey.clone();
     let mut pipe = redis::pipe();
+    let day = st.today();
     append_hit(
         pipe.atomic(),
         &st.keys,
         site,
         page_key,
-        &st.today(),
+        &day,
         visitor_hash(identity),
     );
     pipe.query_async::<()>(&mut con).await?;
-    st.dirty.mark_page(site, page_key);
+    st.dirty.mark_page_on(site, page_key, &day);
     Ok(())
 }
 

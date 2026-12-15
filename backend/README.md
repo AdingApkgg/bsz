@@ -45,6 +45,10 @@ ADMIN_TOKEN=$(openssl rand -hex 16) \
 | `RATE_LIMIT` | 公开 `/api` 单 IP 每 10 秒最大请求数（`0` 关闭） | `120` |
 | `MAX_BODY_SIZE` | 导入 / 上传体积上限（如 `100MB`） | `100MB` |
 | `LOG_RETENTION_DAYS` | 新版操作日志保留天数（跨日清理，`0` 不清理） | `90` |
+| `SITE_ALIASES` | 可选，逗号分隔的站点别名（如 `www.example.org=example.org`），读写均归并到规范站点键 | _空_ |
+| `NORMALIZE_PATHS` | 可选，归一化页面路径（`/index.html` → `/`、末尾斜杠） | `false` |
+| `FILTER_BOTS` | 可选，按 User-Agent 过滤爬虫/机器人访问 | `false` |
+| `TRAFFIC_SPIKE_THRESHOLD` | 单进程 60 秒内接受的写入数达到该值即标记流量异常（`0` 关闭） | `0` |
 
 配置样例见 [`example/env.example`](example/env.example)。
 
@@ -73,6 +77,9 @@ curl -X PUT http://localhost:12700/api -H "x-bsz-referer: https://example.com/pa
 
 # 健康检查
 curl http://localhost:12700/ping
+# 进程存活 / 依赖就绪（公开，不鉴权）
+curl http://localhost:12700/health
+curl http://localhost:12700/ready
 ```
 
 响应格式：
@@ -111,6 +118,11 @@ curl http://localhost:12700/ping
 | GET | `/api/admin/export` | 导出 JSON 快照（`busuanzi-YYYYMMDD-HHMMSS.json`） |
 | GET | `/api/admin/export/csv?site_key=` | 导出 CSV（不带参数：全站汇总；带 `site_key`：该站页面） |
 | POST | `/api/admin/import` | 上传 JSON 快照或旧版 SQLite `data.db` 替换数据 |
+| POST | `/api/admin/import/preview` | 预览 JSON / SQLite 导入结果（数量、冲突、HLL 重置）而不写入 |
+| GET | `/api/admin/status` | 依赖健康与运行状态（PostgreSQL、Valkey、来源缓存降级、切换缓冲、最老脏数据、流量信号） |
+| GET | `/api/admin/traffic` | 单进程 60 秒流量窗口、过滤的机器人数量与最近异常 |
+| GET | `/api/admin/analytics?from=&to=[&site_key=][&format=csv]` | 日期范围报表：PV/UV、环比、热门/上升/下降/新页面、占比与每日 HLL 覆盖 |
+| GET/POST/DELETE | `/api/admin/grants` | 管理只读/分享报表令牌；持令牌访问 `/api/report` 与 `/api/report/pages`（仅 Bearer，不泄露路径） |
 | POST | `/api/admin/sync/upload` | 上传 sitemap XML（返回 `sync_id`） |
 | POST | `/api/admin/sync/ticket` | 换取 60 秒一次性 SSE ticket |
 | GET | `/api/admin/sync?ticket=...&sitemap_url=...` | SSE：从老 busuanzi 同步历史统计 |

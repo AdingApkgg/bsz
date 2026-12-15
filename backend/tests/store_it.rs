@@ -73,12 +73,12 @@ async fn reconcile_repairs_valkey_from_postgres() {
     let got = counters::get(&st, "r.test", "r.test:/").await.unwrap();
     assert_eq!((got.site_pv, got.site_uv), (3, 2));
 
-    // Valkey fell behind (a stale replica, a partial restore): PostgreSQL is added on top.
+    // A stale replica is not an independent increment: don't add overlapping counts.
     counters::set_site_pv(&st, "r.test", 1).await.unwrap();
     flush::reconcile(&st, &[st.today()]).await.unwrap();
     let got = counters::get(&st, "r.test", "r.test:/").await.unwrap();
-    assert_eq!(got.site_pv, 4);
-    assert_eq!(site_row(&st, "r.test").await, Some((4, 2)));
+    assert_eq!(got.site_pv, 3);
+    assert_eq!(site_row(&st, "r.test").await, Some((3, 2)));
 }
 
 #[tokio::test]

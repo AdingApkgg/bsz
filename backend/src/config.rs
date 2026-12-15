@@ -1,6 +1,7 @@
 //! Configuration from environment variables (a `.env` next to the binary is honoured
 //! for bare-metal runs; docker compose injects variables directly).
 
+use std::collections::HashMap;
 use std::env;
 use std::net::SocketAddr;
 use std::sync::LazyLock;
@@ -25,6 +26,10 @@ pub struct Config {
     pub tz_offset: FixedOffset,
     /// Requests per 10 seconds per client IP on /api; 0 disables the limit.
     pub rate_limit_per_10s: u64,
+    pub aliases: HashMap<String, String>,
+    pub normalize_paths: bool,
+    pub filter_bots: bool,
+    pub traffic_spike_threshold: u64,
     pub max_body_size: usize,
     /// Operation logs older than this many days are pruned daily; 0 keeps everything.
     pub log_retention_days: i64,
@@ -69,6 +74,10 @@ impl Config {
                 &env::var("STATS_TZ").unwrap_or_else(|_| "+08:00".to_string()),
             )?,
             rate_limit_per_10s: env_u64("RATE_LIMIT", 120)?,
+            aliases: aliases(&env::var("SITE_ALIASES").unwrap_or_default())?,
+            normalize_paths: flag("NORMALIZE_PATHS")?,
+            filter_bots: flag("FILTER_BOTS")?,
+            traffic_spike_threshold: env_u64("TRAFFIC_SPIKE_THRESHOLD", 0)?,
             max_body_size: env::var("MAX_BODY_SIZE")
                 .ok()
                 .and_then(|v| parse_size(&v))
@@ -79,6 +88,40 @@ impl Config {
                 .unwrap_or(90),
         })
     }
+}
+
+fn flag(name: &str) -> Result<bool, String> {
+    match env::var(name)
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "true" | "1" => Ok(true),
+        "false" | "0" | "" => Ok(false),
+        _ => Err(format!("{name} must be true or false")),
+    }
+}
+
+fn aliases(raw: &str) -> Result<HashMap<String, String>, String> {
+    let mut out = HashMap::new();
+    for entry in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        let (src, dst) = entry
+            .split_once('=')
+            .ok_or("SITE_ALIASES expects alias=host")?;
+        let src = src.trim().to_ascii_lowercase();
+        let dst = dst.trim().to_ascii_lowercase();
+        if !crate::store::keys::valid_site_key(&src)
+            || !crate::store::keys::valid_site_key(&dst)
+            || out.insert(src, dst).is_some()
+        {
+            return Err("invalid or duplicate SITE_ALIASES host".into());
+        }
+    }
+    if out.values().any(|dst| out.contains_key(dst)) {
+        return Err("SITE_ALIASES cannot chain or loop".into());
+    }
+    Ok(out)
 }
 
 fn env_u64(name: &str, default: u64) -> Result<u64, String> {

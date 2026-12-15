@@ -9,9 +9,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
 
-use super::{counters, flush, keys, pg, Store};
+use super::{counters, flush, keys, origin, pg, Store};
 
 pub const FORMAT: &str = "busuanzi-rs";
+const VERSION: u32 = 3;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -80,18 +81,22 @@ pub struct ImportCounts {
     pub visitors: usize,
 }
 
-/// Replace the whole dataset with `snap`. `visitors` (legacy SQLite hashes) are seeded
-/// into each site's HyperLogLog before its base UV is computed, so the displayed UV stays
-/// exactly where the old installation left it.
-pub async fn apply(
+/// Shared preflight. Never settle dirty counters or write persistent data here.
+async fn validate(
     st: &Store,
     snap: &Snapshot,
     visitors: Option<&HashMap<String, Vec<u64>>>,
-) -> AppResult<ImportCounts> {
+) -> AppResult<()> {
     if snap.format != FORMAT {
         return Err(AppError::BadRequest(format!(
             "unsupported snapshot format: {}",
             snap.format
+        )));
+    }
+    if snap.version != VERSION {
+        return Err(AppError::BadRequest(format!(
+            "unsupported snapshot version: {}",
+            snap.version
         )));
     }
     let mut site_set: HashSet<&str> = HashSet::with_capacity(snap.sites.len());
@@ -99,6 +104,9 @@ pub async fn apply(
         let legacy = visitors.is_some_and(|v| v.contains_key(&s.site_key));
         if !keys::valid_site_key(&s.site_key)
             || s.pv < 0
+            || s.allowed_origin
+                .as_deref()
+                .is_some_and(|o| o.contains('\0') || origin::parse_allowed_origin(o).is_err())
             || (s.uv_base < 0 && (legacy || s.uv_hll.is_none()))
         {
             return Err(AppError::BadRequest(format!(
@@ -112,17 +120,18 @@ pub async fn apply(
                 s.site_key
             )));
         }
-        if let Some(h) = &s.uv_hll {
-            let dump = B64
-                .decode(h)
-                .map_err(|_| AppError::BadRequest(format!("invalid uv_hll for {}", s.site_key)))?;
-            if s.uv_base < 0 {
-                validate_signed_hll(st, s, &dump).await?;
-            }
-        }
     }
+    if visitors.is_some_and(|v| v.keys().any(|k| !site_set.contains(k.as_str()))) {
+        return Err(AppError::BadRequest("orphan visitor in snapshot".into()));
+    }
+    let mut pages = HashSet::with_capacity(snap.pages.len());
     for p in &snap.pages {
-        if !site_set.contains(p.site_key.as_str()) || p.pv < 0 {
+        if !site_set.contains(p.site_key.as_str())
+            || p.pv < 0
+            || p.path.contains('\0')
+            || keys::split_page_key(&p.page_key) != Some((&p.site_key, &p.path))
+            || !pages.insert((p.site_key.as_str(), p.page_key.as_str()))
+        {
             return Err(AppError::BadRequest(format!(
                 "invalid page in snapshot: {}",
                 p.page_key
@@ -130,6 +139,120 @@ pub async fn apply(
         }
     }
 
+    let mut site_days = HashSet::with_capacity(snap.site_daily.len());
+    for r in &snap.site_daily {
+        if r.pv < 0
+            || r.uv < 0
+            || !site_set.contains(r.site_key.as_str())
+            || !site_days.insert((r.site_key.as_str(), r.day))
+        {
+            return Err(AppError::BadRequest(format!(
+                "invalid or duplicate site_daily: {} {}",
+                r.site_key, r.day
+            )));
+        }
+    }
+    let mut page_days = HashSet::with_capacity(snap.page_daily.len());
+    for r in &snap.page_daily {
+        let page = (r.site_key.as_str(), r.page_key.as_str());
+        if r.pv < 0 || !pages.contains(&page) || !page_days.insert((page, r.day)) {
+            return Err(AppError::BadRequest(format!(
+                "invalid or duplicate page_daily: {} {}",
+                r.page_key, r.day
+            )));
+        }
+    }
+    for s in &snap.sites {
+        if let Some(h) = &s.uv_hll {
+            let dump = B64
+                .decode(h)
+                .map_err(|_| AppError::BadRequest(format!("invalid uv_hll for {}", s.site_key)))?;
+            validate_hll(st, s, &dump).await?;
+        }
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+pub struct Changes {
+    added: usize,
+    overwritten: usize,
+    removed: usize,
+}
+
+#[derive(Serialize)]
+pub struct Preview {
+    sites: Changes,
+    pages: Changes,
+    days: usize,
+    warnings: Vec<&'static str>,
+}
+
+/// Compare against persisted keys only. Both counts use the same PG statement snapshot;
+/// an admin preview must never drain the dirty queue to make its estimate more current.
+pub async fn preview(
+    st: &Store,
+    snap: &Snapshot,
+    visitors: Option<&HashMap<String, Vec<u64>>>,
+) -> AppResult<Preview> {
+    validate(st, snap, visitors).await?;
+    let sites: Vec<&str> = snap.sites.iter().map(|s| s.site_key.as_str()).collect();
+    let owners: Vec<&str> = snap.pages.iter().map(|p| p.site_key.as_str()).collect();
+    let pages: Vec<&str> = snap.pages.iter().map(|p| p.page_key.as_str()).collect();
+    let (old_sites, same_sites, old_pages, same_pages): (i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT * FROM
+           (SELECT count(*), count(incoming.site_key) FROM sites
+            LEFT JOIN unnest($1::text[]) AS incoming(site_key) USING (site_key)) s
+         CROSS JOIN
+           (SELECT count(*), count(incoming.page_key) FROM pages
+            LEFT JOIN unnest($2::text[], $3::text[]) AS incoming(site_key, page_key)
+            USING (site_key, page_key)) p",
+    )
+    .bind(&sites)
+    .bind(&owners)
+    .bind(&pages)
+    .fetch_one(&st.pg)
+    .await?;
+    let changes = |incoming: usize, old: i64, same: i64| Changes {
+        added: incoming - same as usize,
+        overwritten: same as usize,
+        removed: (old - same) as usize,
+    };
+    let days = snap
+        .site_daily
+        .iter()
+        .map(|r| r.day)
+        .chain(snap.page_daily.iter().map(|r| r.day))
+        .collect::<HashSet<_>>()
+        .len();
+    let mut warnings = vec!["full_replacement", "persisted_only"];
+    if visitors.is_some() {
+        warnings.push("legacy_sqlite");
+    }
+    if sites.is_empty() {
+        warnings.push("empty_snapshot");
+    }
+    if days == 0 {
+        warnings.push("no_daily_data");
+    }
+    Ok(Preview {
+        sites: changes(sites.len(), old_sites, same_sites),
+        pages: changes(pages.len(), old_pages, same_pages),
+        days,
+        warnings,
+    })
+}
+
+/// Replace the whole dataset with `snap`. `visitors` (legacy SQLite hashes) are seeded
+/// into each site's HyperLogLog before its base UV is computed, so the displayed UV stays
+/// exactly where the old installation left it. Writers must be quiescent throughout.
+pub async fn apply(
+    st: &Store,
+    snap: &Snapshot,
+    visitors: Option<&HashMap<String, Vec<u64>>>,
+) -> AppResult<ImportCounts> {
+    validate(st, snap, visitors).await?;
+    flush::flush_dirty(st).await?;
     replace_pg(st, snap).await?;
 
     st.clear_valkey().await?;
@@ -167,9 +290,8 @@ pub async fn apply(
     Ok(counts)
 }
 
-/// A negative offset requires a working HLL. Check it before replacing either store.
-/// EXEC also runs DEL when RESTORE or PFCOUNT fails.
-async fn validate_signed_hll(st: &Store, site: &SiteOut, dump: &[u8]) -> AppResult<()> {
+/// Check every dump, even for unsigned offsets. EXEC also runs DEL on command errors.
+async fn validate_hll(st: &Store, site: &SiteOut, dump: &[u8]) -> AppResult<()> {
     let key = format!(
         "{}:check:{:032x}",
         st.keys.site_uv(&site.site_key),
@@ -180,7 +302,7 @@ async fn validate_signed_hll(st: &Store, site: &SiteOut, dump: &[u8]) -> AppResu
         .atomic()
         .cmd("RESTORE")
         .arg(&key)
-        .arg(0)
+        .arg(60_000)
         .arg(dump)
         .cmd("PFCOUNT")
         .arg(&key)
@@ -290,6 +412,25 @@ async fn replace_pg(st: &Store, snap: &Snapshot) -> AppResult<()> {
         .execute(&mut *tx)
         .await?;
     }
+    // JSON stores daily estimates, not the underlying visitor sets. Never
+    // present a partial live HLL as a complete day after a replacement.
+    let today = super::analytics::parse_date(&st.today())?;
+    let partial = snap
+        .site_daily
+        .iter()
+        .any(|r| r.day == today && (r.pv != 0 || r.uv != 0));
+    let from = if partial {
+        today + chrono::Duration::days(1)
+    } else {
+        today
+    };
+    sqlx::query(
+        "INSERT INTO meta (key,value) VALUES ('analytics_hll_from',$1)
+                 ON CONFLICT (key) DO UPDATE SET value=excluded.value",
+    )
+    .bind(from.to_string())
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(())
 }
@@ -352,29 +493,18 @@ async fn seed_valkey(
         pipe.query_async::<()>(&mut con).await?;
     }
 
-    // HyperLogLog dumps: one RESTORE per site so a single corrupt dump cannot poison the batch.
+    // Never report success after losing a site's visitor set, even with a positive offset.
     for site in snap.sites.iter().filter(|s| s.uv_hll.is_some()) {
         let bytes = B64
             .decode(site.uv_hll.as_deref().unwrap_or_default())
             .map_err(|_| AppError::BadRequest(format!("invalid uv_hll for {}", site.site_key)))?;
         let mut con = st.valkey.clone();
-        match redis::cmd("RESTORE")
+        redis::cmd("RESTORE")
             .arg(ks.site_uv(&site.site_key))
             .arg(0i64)
             .arg(bytes.as_slice())
             .query_async::<()>(&mut con)
-            .await
-        {
-            Ok(()) => {}
-            Err(e) if site.uv_base < 0 => return Err(e.into()),
-            Err(e) => {
-                tracing::warn!("could not restore hll of {}: {e}", site.site_key);
-                let _: Result<(), _> = redis::cmd("DEL")
-                    .arg(ks.site_uv(&site.site_key))
-                    .query_async(&mut con)
-                    .await;
-            }
-        }
+            .await?;
     }
 
     if let Some(visitors) = visitors {
@@ -415,7 +545,7 @@ pub async fn export(st: &Store) -> AppResult<Snapshot> {
 
     Ok(Snapshot {
         format: FORMAT.to_string(),
-        version: 3,
+        version: VERSION,
         exported_at: Utc::now(),
         sites: sites
             .into_iter()
@@ -496,7 +626,7 @@ pub fn from_sqlite(data: SqliteData) -> (Snapshot, HashMap<String, Vec<u64>>) {
     }
     let snap = Snapshot {
         format: FORMAT.to_string(),
-        version: 3,
+        version: VERSION,
         exported_at: Utc::now(),
         sites,
         pages: data
@@ -543,6 +673,47 @@ fn read_legacy(path: &str, skip_visitors: bool, strict: bool) -> Result<SqliteDa
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .map_err(|e| format!("无法打开 data.db: {e}"))?;
+    read_rows(&conn, skip_visitors, strict)
+}
+
+/// Read an uploaded, standalone data.db without creating shared temp files or sidecars.
+pub(crate) fn read_upload(mut data: Vec<u8>) -> Result<SqliteData, String> {
+    use rusqlite::ffi;
+    if data.len() < 100 {
+        return Err("invalid SQLite header".into());
+    }
+    // SQLite's in-memory VFS cannot read WAL mode. Use only the uploaded main
+    // file's checkpoint, just like a standalone copy opened without its WAL.
+    if data[18..20] == [2, 2] {
+        data[18..20].fill(1);
+    }
+    let conn = rusqlite::Connection::open_in_memory().map_err(|e| e.to_string())?;
+    let len = data.len() as i64;
+    // SAFETY: bundled SQLite borrows this buffer read-only (no FREEONCLOSE).
+    // The Vec stays alive and untouched until conn and all statements drop.
+    let rc = unsafe {
+        ffi::sqlite3_deserialize(
+            conn.handle(),
+            c"main".as_ptr(),
+            data.as_mut_ptr(),
+            len,
+            len,
+            ffi::SQLITE_DESERIALIZE_READONLY,
+        )
+    };
+    if rc != ffi::SQLITE_OK {
+        return Err("invalid SQLite database".into());
+    }
+    conn.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY;")
+        .map_err(|e| e.to_string())?;
+    read_rows(&conn, false, true)
+}
+
+fn read_rows(
+    conn: &rusqlite::Connection,
+    skip_visitors: bool,
+    strict: bool,
+) -> Result<SqliteData, String> {
     conn.pragma_update(None, "query_only", true)
         .map_err(|e| e.to_string())?;
 
