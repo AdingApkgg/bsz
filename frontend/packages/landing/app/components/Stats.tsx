@@ -18,9 +18,11 @@ async function fetchStats(): Promise<LiveStats | null> {
     const res = await fetch(`${DEMO_API}/api`, {
       method: "POST",
       credentials: "include",
-      headers: { "x-bsz-referer": window.location.href },
+      referrerPolicy: "origin",
+      redirect: "error",
+      headers: { "x-bsz-referer": location.origin + location.pathname },
     });
-    if (!res.ok) return null;
+    if (res.status !== 200) return null;
     const body = (await res.json()) as { success?: boolean; data?: LiveStats };
     return body.success && body.data ? body.data : null;
   } catch {
@@ -63,9 +65,12 @@ function CountUp({ value }: { value: number }) {
 export function Stats({ locale, delay }: { locale: Locale; delay: number }) {
   const [stats, setStats] = useState<LiveStats | null>(null);
 
+  const visit = useRef<Promise<LiveStats | null> | null>(null);
   useEffect(() => {
     let alive = true;
-    void fetchStats().then((next) => {
+    // Strict Mode may replay the effect. Reuse the same visit, including a failed one.
+    visit.current ??= fetchStats();
+    void visit.current.then((next) => {
       if (alive && next) setStats(next);
     });
     return () => {

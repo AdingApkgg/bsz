@@ -1,6 +1,7 @@
 //! Storage: Valkey holds the live counters, PostgreSQL the durable snapshot and
 //! aggregates, and the flush loop in `flush` copies one into the other.
 
+pub mod analytics;
 pub mod counters;
 pub mod cutover;
 pub mod day;

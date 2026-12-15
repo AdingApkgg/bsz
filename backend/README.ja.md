@@ -45,6 +45,10 @@ ADMIN_TOKEN=$(openssl rand -hex 16) \
 | `RATE_LIMIT` | 公開 `/api` の IP あたり 10 秒間の最大リクエスト数（`0` で無効） | `120` |
 | `MAX_BODY_SIZE` | アップロードサイズ上限（例：`100MB`） | `100MB` |
 | `LOG_RETENTION_DAYS` | 新版の操作ログ保持日数（`0` で無期限） | `90` |
+| `SITE_ALIASES` | 任意、カンマ区切りのサイト別名（例：`www.example.org=example.org`）。読み書きとも正規のサイトキーへ統合 | _空_ |
+| `NORMALIZE_PATHS` | 任意、パスの正規化（`/index.html` → `/`、末尾スラッシュ） | `false` |
+| `FILTER_BOTS` | 任意、User-Agent によるボット除外 | `false` |
+| `TRAFFIC_SPIKE_THRESHOLD` | 1 プロセスが 60 秒間に受け付けた書き込み数がこの値に達すると異常フラグ（`0` で無効） | `0` |
 
 設定例は [`example/env.example`](example/env.example) を参照してください。
 
@@ -73,6 +77,9 @@ curl -X PUT http://localhost:12700/api -H "x-bsz-referer: https://example.com/pa
 
 # ヘルスチェック
 curl http://localhost:12700/ping
+# プロセス生存 / 依存準備完了（公開、認証なし）
+curl http://localhost:12700/health
+curl http://localhost:12700/ready
 ```
 
 レスポンス形式：
@@ -111,6 +118,11 @@ curl http://localhost:12700/ping
 | GET | `/api/admin/export` | JSON スナップショットをダウンロード（`busuanzi-YYYYMMDD-HHMMSS.json`） |
 | GET | `/api/admin/export/csv?site_key=` | CSV をダウンロード（引数なし: 全サイト、`site_key` あり: そのサイトのページ） |
 | POST | `/api/admin/import` | JSON スナップショットまたは旧 SQLite `data.db` をアップロードして置換 |
+| POST | `/api/admin/import/preview` | 書き込みせずに JSON / SQLite インポート結果をプレビュー（件数、競合、HLL リセット） |
+| GET | `/api/admin/status` | 依存関係の健全性と実行状態（PostgreSQL、Valkey、オリジンキャッシュ劣化、切替バッファ、最古の未反映データ、トラフィック信号） |
+| GET | `/api/admin/traffic` | プロセスごとの 60 秒トラフィック、除外ボット数、直近の異常 |
+| GET | `/api/admin/analytics?from=&to=[&site_key=][&format=csv]` | 期間レポート：PV/UV、前期比、人気/上昇/下降/新規ページ、シェア、日別 HLL カバレッジ |
+| GET/POST/DELETE | `/api/admin/grants` | 閲覧/共有レポートトークン管理。トークンで `/api/report`・`/api/report/pages` を呼び出し（Bearer のみ、パスは返さない） |
 | POST | `/api/admin/sync/upload` | sitemap XML をアップロード（`sync_id` を返却） |
 | POST | `/api/admin/sync/ticket` | 60 秒有効の使い捨て SSE チケットを発行 |
 | GET | `/api/admin/sync?ticket=...&sitemap_url=...` | SSE：旧 busuanzi から履歴統計を同期 |

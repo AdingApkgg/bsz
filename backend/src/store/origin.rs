@@ -14,51 +14,96 @@ use super::{pg, Store};
 
 const TTL: Duration = Duration::from_secs(60);
 
+struct Entry {
+    value: Option<String>,
+    checked: Option<Instant>,
+}
+
+#[derive(Default)]
+struct Cache {
+    entries: HashMap<String, Entry>,
+    revision: u64,
+    degraded: bool,
+}
+
 #[derive(Default)]
 pub struct OriginCache {
-    entries: Mutex<HashMap<String, (Option<String>, Instant)>>,
+    inner: Mutex<Cache>,
 }
 
 impl OriginCache {
-    /// The allowed origin of a site (None = unrestricted). Fails open when PostgreSQL
-    /// cannot answer: a database outage must not take the public counter down with it.
+    /// Fail open only for unknown/unrestricted sites. Expiry and invalidation
+    /// request a refresh; neither discards a known restriction during an outage.
     pub async fn get(&self, st: &Store, site: &str) -> Option<String> {
-        if let Ok(map) = self.entries.lock() {
-            if let Some((value, at)) = map.get(site) {
-                if at.elapsed() < TTL {
-                    return value.clone();
+        loop {
+            let revision = {
+                let cache = self.inner.lock().unwrap();
+                if let Some(entry) = cache.entries.get(site) {
+                    if entry.checked.is_some_and(|at| at.elapsed() < TTL) {
+                        return entry.value.clone();
+                    }
+                }
+                cache.revision
+            };
+            let result = pg::get_site(&st.pg, site).await;
+            let mut cache = self.inner.lock().unwrap();
+            // An admin edit or import raced this lookup. Never publish the old rule.
+            if cache.revision != revision {
+                continue;
+            }
+            cache.degraded = result.is_err();
+            match result {
+                Ok(row) => {
+                    let value = row.and_then(|r| r.4);
+                    cache.entries.insert(
+                        site.to_owned(),
+                        Entry {
+                            value: value.clone(),
+                            checked: Some(Instant::now()),
+                        },
+                    );
+                    return value;
+                }
+                Err(e) => {
+                    tracing::warn!("origin lookup failed for {site}, using last known rule: {e}");
+                    return cache
+                        .entries
+                        .get(site)
+                        .and_then(|entry| entry.value.clone());
                 }
             }
         }
-        let value = match pg::get_site(&st.pg, site).await {
-            Ok(row) => row.and_then(|r| r.4),
-            Err(e) => {
-                tracing::warn!("origin lookup failed for {site}, allowing request: {e}");
-                return None;
-            }
-        };
-        if let Ok(mut map) = self.entries.lock() {
-            map.insert(site.to_string(), (value.clone(), Instant::now()));
-        }
-        value
+    }
+
+    pub fn degraded(&self) -> bool {
+        self.inner.lock().unwrap().degraded
     }
 
     pub fn set(&self, site: &str, value: Option<String>) {
-        if let Ok(mut map) = self.entries.lock() {
-            map.insert(site.to_string(), (value, Instant::now()));
-        }
+        let mut cache = self.inner.lock().unwrap();
+        cache.revision += 1;
+        cache.entries.insert(
+            site.to_owned(),
+            Entry {
+                value,
+                checked: Some(Instant::now()),
+            },
+        );
     }
 
     pub fn invalidate(&self, site: &str) {
-        if let Ok(mut map) = self.entries.lock() {
-            map.remove(site);
+        let mut cache = self.inner.lock().unwrap();
+        cache.revision += 1;
+        if let Some(entry) = cache.entries.get_mut(site) {
+            entry.checked = None;
         }
     }
 
     pub fn clear(&self) {
-        if let Ok(mut map) = self.entries.lock() {
-            map.clear();
-        }
+        let mut cache = self.inner.lock().unwrap();
+        cache.revision += 1;
+        cache.entries.clear();
+        cache.degraded = false;
     }
 }
 

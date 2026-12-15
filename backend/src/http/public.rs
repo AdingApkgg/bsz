@@ -65,7 +65,24 @@ fn parse_referer(headers: &HeaderMap) -> Result<(String, String), &'static str> 
     if !keys::valid_site_key(host) {
         return Err("invalid referer");
     }
-    Ok((host.to_string(), url.path().to_string()))
+    let site = CONFIG.aliases.get(host).map_or(host, String::as_str);
+    let path = if CONFIG.normalize_paths {
+        let mut path = String::new();
+        for segment in url.path().split('/').filter(|p| !p.is_empty()) {
+            path.push('/');
+            path.push_str(segment);
+        }
+        if let Some(prefix) = path.strip_suffix("/index.html") {
+            path.truncate(prefix.len());
+        }
+        if path.is_empty() {
+            path.push('/');
+        }
+        path
+    } else {
+        url.path().to_string()
+    };
+    Ok((site.to_string(), path))
 }
 
 async fn visit(
@@ -83,7 +100,21 @@ async fn visit(
         return Ok(error(StatusCode::FORBIDDEN, "origin not allowed"));
     }
     let page_key = format!("{site}:{path}");
+    if CONFIG.filter_bots && super::traffic::is_bot(headers) {
+        super::traffic::filtered();
+        if silent {
+            return Ok(StatusCode::NO_CONTENT.into_response());
+        }
+        if *st.buffering.read().await {
+            return Ok(error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "cutover in progress",
+            ));
+        }
+        return Ok(ok(&counters::get(st, &site, &page_key).await?));
+    }
     if cutover::enqueue(st, &site, &page_key, &visitor.id).await? {
+        super::traffic::accepted();
         return Ok(if silent {
             StatusCode::NO_CONTENT.into_response()
         } else {
@@ -96,11 +127,12 @@ async fn visit(
     }
     if silent {
         counters::put(st, &site, &page_key, &visitor.id).await?;
+        super::traffic::accepted();
         return Ok(StatusCode::NO_CONTENT.into_response());
     }
-    counters::record(st, &site, &page_key, &visitor.id)
-        .await
-        .map(|c| ok(&c))
+    let counts = counters::record(st, &site, &page_key, &visitor.id).await?;
+    super::traffic::accepted();
+    Ok(ok(&counts))
 }
 
 pub async fn count(State(st): State<Arc<Store>>, headers: HeaderMap, visitor: Visitor) -> Response {

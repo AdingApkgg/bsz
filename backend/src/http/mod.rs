@@ -14,9 +14,11 @@ use crate::{config::CONFIG, store::Store};
 
 pub mod admin;
 pub mod admin_auth;
+pub mod health;
 pub mod identity;
 pub mod public;
 pub mod rate_limit;
+mod traffic;
 
 /// Best-effort client IP: what the edge proxy says first, then the peer address.
 pub fn client_ip(headers: &HeaderMap, peer: Option<SocketAddr>) -> String {
@@ -37,8 +39,9 @@ pub fn client_ip(headers: &HeaderMap, peer: Option<SocketAddr>) -> String {
 
 /// The complete application: public endpoints, the admin API when a token is configured, CORS.
 pub fn app(st: Arc<Store>) -> Router {
-    let mut app = Router::new().merge(public::router(st.clone()));
+    let mut app = public::router(st.clone()).merge(health::router(st.clone()));
     if !CONFIG.admin_token.is_empty() {
+        app = app.merge(admin::reports(st.clone()));
         let routes = admin::router(st.clone()).layer(axum::middleware::from_fn(
             move |req: axum::extract::Request, next: axum::middleware::Next| {
                 let st = st.clone();

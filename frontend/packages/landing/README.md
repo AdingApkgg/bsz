@@ -10,6 +10,29 @@
 - 主题跟随系统（light / dark），没有手动开关
 - SEO：每个语言一份独立的 `<title>` / canonical / hreflang / og:* / JSON-LD，构建时就写进 HTML
 
+## 自托管接入
+
+构建产物 `dist/bsz.js` 来自 `public/bsz.js`，不依赖框架。让同一目录的 `api` 指向后端（根目录部署即 `/api`）。完整 Caddy 部署已包含静态文件和 API 路由；纯静态托管或只运行后端不会同时提供二者。把下面域名换成自己的，在目标页面引入一次，移除其他计数脚本或手写 POST / PUT：
+
+```html
+<script defer src="https://bsz.example.com/bsz.js"></script>
+```
+
+默认加载时 POST 一次，即使没有占位符也计数。需要展示时按需添加：
+
+```html
+站点访问 <span id="bsz_site_pv">-</span>
+站点访客 <span id="bsz_site_uv">-</span>
+本页访问 <span id="bsz_page_pv">-</span>
+```
+
+- 兼容 `busuanzi_value_site_pv`、`busuanzi_value_site_uv`、`busuanzi_value_page_pv` 和对应 `busuanzi_container_*`。不需要数字时也可在脚本标签加 `data-display="none"`，改用 PUT，不触碰 DOM。204 也可能表示已排队。
+- SPA 二选一：加 `data-spa="auto"` 自动计首屏和 `pushState`、`replaceState`、`popstate` 引起的路径变化；或加 `data-spa="manual"`，脚本加载后由路由器在首屏和每次路由提交后调用 `window.bsz.track()`，不自动计首屏、不挂监听器。手动模式需保留 `window.bsz` 名称。重复引入以第一次为准，连续相同路径只计一次，返回旧路径会重新计数。仅查询参数或哈希变化不计。
+- 计数请求带 `credentials: "include"`；`x-bsz-referer` 只含来源与路径，路径不要放敏感信息。脚本文件本身的加载遵循页面的 Referrer-Policy，必要时给标签加 `referrerpolicy="no-referrer"`。CSP 需允许相应的 `script-src` 和 `connect-src`。
+- 首次验证：先用 GET /api 读取目标路径的 `page_pv` 基线，再真实访问该页，检查 `page_pv` 是否增加。GET 不校验写入来源，增长也可能来自其他访问。目标页的 POST 返回 403 时检查允许的 Origin（协议、主机、端口），429 表示限流，202 buffered 表示排队中。脚本不自动重试，切勿补发。
+
+离线回归：在本包运行 `bun test tests`（模拟 DOM、History 和 fetch，不发真实请求）。
+
 ## 路由
 
 | 路径 | 语言 |

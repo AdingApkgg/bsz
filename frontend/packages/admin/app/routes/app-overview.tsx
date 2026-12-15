@@ -8,11 +8,14 @@ import { Table } from "@cloudflare/kumo/components/table";
 import { Text } from "@cloudflare/kumo/components/text";
 import { type DependencyList, type ReactNode, useEffect, useMemo, useState } from "react";
 import { Link, type MetaDescriptor } from "react-router";
+import { AnalyticsChange } from "~/components/AnalyticsChange";
+import { AnalyticsRange } from "~/components/AnalyticsRange";
 import { PageHeader } from "~/components/app-shell/PageHeader";
 import { DailyTrendChart } from "~/components/charts/DailyTrendChart";
 import { PvShareDonut, type Slice } from "~/components/charts/PvShareDonut";
 import { Sparkline } from "~/components/charts/Sparkline";
 import { TopSitesBar } from "~/components/charts/TopSitesBar";
+import { windowStats } from "~/lib/analytics";
 import {
   api,
   type DailyPoint,
@@ -37,17 +40,6 @@ const ACTIVE_SITES_LIMIT = 6;
 const RANGE_OPTIONS = [7, 30, 90] as const;
 type DayRange = (typeof RANGE_OPTIONS)[number];
 type TrendView = "chart" | "table";
-
-function pctDelta(cur: number, prev: number): number | null {
-  if (prev <= 0) return null;
-  return ((cur - prev) / prev) * 100;
-}
-
-function formatDelta(delta: number): string {
-  const rounded = Math.abs(delta) < 0.05 ? 0 : delta;
-  const sign = rounded > 0 ? "+" : "";
-  return `${sign}${rounded.toFixed(1)}%`;
-}
 
 export default function Overview() {
   const t = useT();
@@ -83,24 +75,8 @@ export default function Overview() {
   );
 
   const period = useMemo(() => {
-    const all = daily.data ?? [];
-    const splitIndex = Math.max(0, all.length - days);
-    const previous = all.slice(0, splitIndex);
-    const current = all.slice(splitIndex);
-    const currentPv = current.reduce((sum, p) => sum + p.pv, 0);
-    const currentUv = current.reduce((sum, p) => sum + p.uv, 0);
-    const prevPv = previous.reduce((sum, p) => sum + p.pv, 0);
-    const prevUv = previous.reduce((sum, p) => sum + p.uv, 0);
-    const avgDailyPv = current.length > 0 ? Math.round(currentPv / current.length) : 0;
-    return {
-      current,
-      currentReversed: [...current].reverse(),
-      currentPv,
-      currentUv,
-      avgDailyPv,
-      pvDelta: pctDelta(currentPv, prevPv),
-      uvDelta: pctDelta(currentUv, prevUv),
-    };
+    const stats = windowStats(daily.data ?? [], days);
+    return { ...stats, currentReversed: [...stats.current].reverse() };
   }, [daily.data, days]);
 
   const activeSites = useMemo(() => {
@@ -180,27 +156,25 @@ export default function Overview() {
           period={
             !daily.loading && period.current.length > 0 ? (
               <PeriodContext
-                label={t("overview.period_window", {
-                  days,
-                  value: period.currentPv.toLocaleString(),
-                })}
-                delta={period.pvDelta}
+                days={days}
+                value={period.pv}
+                previous={period.previous?.pv ?? null}
+                label="PV"
               />
             ) : undefined
           }
         />
         <StatTile
-          label={t("overview.total_uv")}
+          label={t("overview.total_site_uv")}
           value={stats.data?.total_site_uv}
           loading={stats.loading}
           period={
             !daily.loading && period.current.length > 0 ? (
               <PeriodContext
-                label={t("overview.period_window", {
-                  days,
-                  value: period.currentUv.toLocaleString(),
-                })}
-                delta={period.uvDelta}
+                days={days}
+                value={period.dailyUv}
+                previous={period.previous?.dailyUv ?? null}
+                label={t("analytics.aggregate_uv")}
               />
             ) : undefined
           }
@@ -215,9 +189,10 @@ export default function Overview() {
             </Text>
             {!daily.loading && period.current.length > 0 && (
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-kumo-subtle tabular">
-                <span>{t("overview.window_pv", { value: period.currentPv.toLocaleString() })}</span>
-                <span>{t("overview.window_uv", { value: period.currentUv.toLocaleString() })}</span>
-                <span>{t("overview.daily_avg_pv", { value: period.avgDailyPv.toLocaleString() })}</span>
+                <span>{t("overview.window_pv", { value: period.pv.toLocaleString() })}</span>
+                <span>{t("overview.window_uv", { value: period.dailyUv.toLocaleString() })}</span>
+                <span>{t("overview.daily_avg_pv", { value: period.avgPv.toLocaleString() })}</span>
+                <span>{t("analytics.partial")}</span>
               </div>
             )}
           </div>
@@ -290,6 +265,8 @@ export default function Overview() {
           )}
         </div>
       </LayerCard>
+
+      {hasToken && <AnalyticsRange key={`${conn?.id}:${conn?.baseUrl}`} />}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <ChartCard title={t("overview.top_sites")} className="lg:col-span-2">
@@ -402,17 +379,24 @@ export default function Overview() {
   );
 }
 
-function PeriodContext({ label, delta }: { label: string; delta: number | null }) {
-  const deltaClass =
-    delta == null || Math.abs(delta) < 0.05
-      ? "text-kumo-subtle"
-      : delta > 0
-        ? "text-kumo-success"
-        : "text-kumo-danger";
+function PeriodContext({
+  label,
+  days,
+  value,
+  previous,
+}: {
+  label: string;
+  days: number;
+  value: number;
+  previous: number | null;
+}) {
+  const t = useT();
   return (
     <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular">
-      <span className="text-kumo-subtle">{label}</span>
-      {delta != null && <span className={`font-medium ${deltaClass}`}>{formatDelta(delta)}</span>}
+      <span className="text-kumo-subtle">
+        {t("overview.period_window", { days, value: `${label} ${value.toLocaleString()}` })}
+      </span>
+      <AnalyticsChange value={value} previous={previous} />
     </div>
   );
 }

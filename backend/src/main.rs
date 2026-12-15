@@ -8,7 +8,7 @@ use busuanzi_rs::{
     cli::{self, Command},
     config::CONFIG,
     http,
-    store::{cutover, flush, Store},
+    store::{analytics, cutover, flush, Store},
 };
 
 fn main() {
@@ -84,6 +84,7 @@ async fn serve(path: Option<String>) -> Result<(), Box<dyn std::error::Error + S
     let st = Arc::new(Store::connect().await?);
     let listener = tokio::net::TcpListener::bind(CONFIG.bind).await?;
     let buffering = cutover::prepare(&st, path.as_deref()).await?;
+    analytics::init(&st).await?;
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         addr = %CONFIG.bind,
@@ -100,6 +101,7 @@ async fn serve(path: Option<String>) -> Result<(), Box<dyn std::error::Error + S
             background_tasks(store);
         });
     } else {
+        flush::recover_pending(&st).await?;
         if let Err(e) = flush::reconcile(&st, &[st.today()]).await {
             tracing::error!("startup reconcile failed: {e}");
         }

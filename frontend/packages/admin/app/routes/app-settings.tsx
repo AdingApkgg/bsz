@@ -11,7 +11,9 @@ import { useEffect, useState } from "react";
 import type { MetaDescriptor } from "react-router";
 import { PageHeader } from "~/components/app-shell/PageHeader";
 import { ConnectionDialog } from "~/components/settings/ConnectionDialog";
-import { ExportSection, ImportSection } from "~/components/settings/DataTools";
+import { ExportSection } from "~/components/settings/DataTools";
+import { DependencyHealth } from "~/components/settings/DependencyHealth";
+import { ImportPreview } from "~/components/settings/ImportPreview";
 import { SitemapSync } from "~/components/settings/SitemapSync";
 import { type SystemInfo, systemInfo } from "~/lib/api";
 import { type Connection, setActive, useActiveConnection, useConnections } from "~/lib/connections";
@@ -47,6 +49,7 @@ export default function Settings() {
         </div>
         <div className="space-y-6">
           <AppearanceCard />
+          <DependencyHealth key={`${conn?.id}:${conn?.baseUrl}`} />
           <SystemStatusCard />
         </div>
       </div>
@@ -145,7 +148,7 @@ function DataCard() {
         <div className="flex flex-col gap-6">
           <ExportSection />
           <hr className="border-kumo-line" />
-          <ImportSection />
+          <ImportPreview key={`${conn.id}:${conn.baseUrl}`} />
           <hr className="border-kumo-line" />
           <SitemapSync />
         </div>

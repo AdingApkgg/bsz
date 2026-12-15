@@ -1,0 +1,17 @@
+{
+  "enabled": false,
+  "allow_upgrade": false,
+  "state": "/var/lib/bsz-ops",
+  "origin": "http://127.0.0.1:8873",
+  "admin_token": "",
+  "max_dirty_secs": 120,
+  "max_backup_hours": 30,
+  "max_export_bytes": 104857600,
+  "stats_tz": "+08:00",
+  "telegram_token": "",
+  "telegram_chat": "",
+  "webhook": "",
+  "s3": "",
+  "s3_endpoint": "",
+  "drill_backend": ""
+}
