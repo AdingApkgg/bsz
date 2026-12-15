@@ -23,8 +23,8 @@
 
 后端 / landing / admin 三者**完全解耦**：
 - **backend**：JSON API，依赖 PostgreSQL 和 Valkey，支持多实例部署
-- **landing**：纯介绍页 + API 接入文档 + 「进入控制台」入口。不部署 admin 也能独立运行
-- **admin**：管理后台（总览、每日趋势、站点与页面编辑、来源限制、快照导入导出、Sitemap 同步、操作日志），仅当后端配置了 `ADMIN_TOKEN` 时挂载
+- **landing**：纯介绍页 + API 接入文档 + 一键嵌入脚本（`bsz.js`，自动识别 SPA、静默模式与旧版 data 属性）+「进入控制台」入口。不部署 admin 也能独立运行
+- **admin**：管理后台（总览、日期范围分析与对比、站点与页面编辑、来源限制、快照导入预览/导出、Sitemap 同步、分享报表、操作日志、依赖健康），仅当后端配置了 `ADMIN_TOKEN` 时挂载
 
 ## Docker Compose 一键部署（推荐）
 
@@ -133,6 +133,8 @@ token 为空时，整个 `/api/admin/*` 路由不存在（404，不是 401）。
 | landing | `cd frontend && bun run build:landing` | Cloudflare Pages / GitHub Pages |
 | admin | `cd frontend && VITE_API_BASE_URL=https://bsz.example.com bun run build:admin` | Cloudflare Pages / GitHub Pages（子路径用 `BASE_PATH=/dash`） |
 | backend | `ghcr.io/adingapkgg/bsz` 或 Release 二进制 | Docker Compose / VPS + Caddy |
+
+运维脚本（备份校验、隔离恢复演练、告警、版本检查与升级）见 [deploy/ops/README.md](deploy/ops/README.md)。
 
 详见：
 - [后端文档](backend/README.md) — 环境变量、PostgreSQL/Valkey 数据模型、API 契约、Caddy、systemd

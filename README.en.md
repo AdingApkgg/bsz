@@ -23,8 +23,8 @@ A minimal self-hosted website visitor counter, drop-in compatible with the origi
 
 backend / landing / admin are **fully decoupled**:
 - **backend**: JSON API backed by PostgreSQL and Valkey; horizontally scalable
-- **landing**: static showcase + API integration guide + link to the console. Works without admin
-- **admin**: management console (overview, daily trends, site/page editing, Allowed-Origin rules, JSON snapshot export/import, sitemap sync, audit logs), only mounted when `ADMIN_TOKEN` is set
+- **landing**: static showcase + API integration guide + drop-in embed script (`bsz.js` with SPA detection, silent mode and legacy data attributes) + link to the console. Works without admin
+- **admin**: management console (overview, date-range analytics and comparisons, site/page editing, Allowed-Origin rules, snapshot import preview/export, sitemap sync, shared reports, audit logs, dependency health), only mounted when `ADMIN_TOKEN` is set
 
 ## Docker Compose deployment (recommended)
 
@@ -133,6 +133,8 @@ Besides the all-in-one Caddy stack, you can deploy each piece independently:
 | landing | `cd frontend && bun run build:landing` | Cloudflare Pages / GitHub Pages |
 | admin | `cd frontend && VITE_API_BASE_URL=https://bsz.example.com bun run build:admin` | Cloudflare Pages / GitHub Pages (sub-path: `BASE_PATH=/dash`) |
 | backend | `ghcr.io/adingapkgg/bsz` or Release binary | Docker Compose / VPS + Caddy |
+
+Ops tooling (backup verification, isolated restore drills, alerts, version checks and upgrades) is documented in [deploy/ops/README.en.md](deploy/ops/README.en.md).
 
 See also:
 - [Backend docs](backend/README.en.md) — env vars, PostgreSQL/Valkey model, API contract, Caddy, systemd

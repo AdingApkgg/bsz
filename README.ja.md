@@ -23,8 +23,8 @@
 
 backend / landing / admin は**完全に分離**されています：
 - **backend**：PostgreSQL + Valkey を使う JSON API。複数インスタンス構成にも対応
-- **landing**：静的紹介ページ + 導入ガイド + コンソールへの導線。admin なしでも動作
-- **admin**：管理ダッシュボード（概要、日別推移、サイト・ページ編集、許可オリジン設定、JSON スナップショット入出力、Sitemap 同期、操作ログ）。`ADMIN_TOKEN` 設定時のみマウント
+- **landing**：静的紹介ページ + 導入ガイド + ワンライン埋め込みスクリプト（`bsz.js`、SPA 自動検出・サイレントモード・旧 data 属性対応）+ コンソールへの導線。admin なしでも動作
+- **admin**：管理ダッシュボード（概要、期間分析と比較、サイト・ページ編集、許可オリジン設定、スナップショットのインポートプレビュー/エクスポート、Sitemap 同期、共有レポート、操作ログ、依存関係の健全性）。`ADMIN_TOKEN` 設定時のみマウント
 
 ## Docker Compose デプロイ（推奨）
 
@@ -133,6 +133,8 @@ Caddy 一体型だけでなく、各モジュールを別々にデプロイす�
 | landing | `cd frontend && bun run build:landing` | Cloudflare Pages / GitHub Pages |
 | admin | `cd frontend && VITE_API_BASE_URL=https://bsz.example.com bun run build:admin` | Cloudflare Pages / GitHub Pages（サブパスは `BASE_PATH=/dash`） |
 | backend | `ghcr.io/adingapkgg/bsz` または Release バイナリ | Docker Compose / VPS + Caddy |
+
+運用スクリプト（バックアップ検証、隔離復元ドリル、アラート、バージョン確認とアップグレード）は [deploy/ops/README.ja.md](deploy/ops/README.ja.md) を参照してください。
 
 詳細：
 - [バックエンドのドキュメント](backend/README.ja.md) — 環境変数、PostgreSQL/Valkey 構成、API 仕様、Caddy、systemd
